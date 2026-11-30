@@ -1,7 +1,7 @@
 """Isolated synthetic GTK citation/reader acceptance (no real delivery).
 
-Use project-env with paired disposable source/environment overrides. Run under
-G_DEBUG=fatal-criticals dbus-run-session -- xvfb-run -a for isolated rendering.
+Use project-env with paired disposable source/environment overrides and
+G_DEBUG=fatal-criticals. Repeat with ADW_DEBUG_HIGH_CONTRAST=1 for high contrast.
 FOCUS_READER_NATIVE=1 keeps the final synthetic window for native input checks.
 """
 from __future__ import annotations
@@ -71,7 +71,6 @@ def populated():
     # Stress the complete header, not an empty record's lightweight controls.
     application._record_boundary_date_label.set_label("September 25, 2026")
     application._record_boundary_date_label.set_visible(True)
-    application._reading_controls.set_visible(True)
     application._page_total_label.set_label("/ 99999")
 
 
@@ -99,7 +98,7 @@ def check_allocations(height):
     toolbar = app._citation_range_button.get_parent().get_parent().get_parent()
     assert toolbar.get_height() == height
     controls = [app._page_number_entry, app._page_total_label,
-                app._record_boundary_date_label, app._reading_controls,
+                app._record_boundary_date_label, app._minute_order_button,
                 app._grep_entry, app._grep_hit_label, app._grep_prev_hit_button,
                 app._grep_next_hit_button, app._current_page_citation_button,
                 app._citation_range_button, app._citation_cancel_button, app._back_to_text_button]
@@ -108,7 +107,7 @@ def check_allocations(height):
         if not widget.get_visible():
             continue
         rect = bounds(widget)
-        assert rect.get_width() > 0, type(widget).__name__
+        assert rect.get_width() > 0, (type(widget).__name__, widget.get_text() if isinstance(widget, Gtk.Label) else None)
         assert rect.get_x() >= 0 and rect.get_x() + rect.get_width() <= app.win.get_width() + 1
         if previous:
             assert previous.get_x() + previous.get_width() <= rect.get_x() + 1, (previous, rect)
@@ -116,9 +115,153 @@ def check_allocations(height):
     assert app._citation_range_label.get_width() >= 60  # Never just "C…".
     date = app._record_boundary_date_label
     if date.get_visible():
-        assert not date.get_layout().is_ellipsized()
+        assert not date.has_css_class("dim-label") and app._page_total_label.has_css_class("dim-label")
+        layout = date.get_layout()
+        assert layout.get_context().get_font_description().get_weight() == module.Pango.Weight.NORMAL
+        assert not layout.is_ellipsized()
         full_width, _ = date.create_pango_layout(date.get_text()).get_pixel_size()
         assert date.get_width() >= full_width, (date.get_width(), full_width)
+    opener = app._minute_order_button
+    if opener.get_visible():
+        content = opener.get_child()
+        assert content.get_label() == "Minute order" and content.get_icon_name()
+        assert opener.get_width() >= content.measure(Gtk.Orientation.HORIZONTAL, -1)[1]
+
+
+def activate_toc(page):
+    store = Gio.ListStore(item_type=core.FocusSidebarItem)
+    store.append(core.FocusSidebarItem("Synthetic TOC", page, kind="bookmark"))
+    tree = Gtk.TreeListModel.new(store, False, True, lambda _item: None)
+    row = Gtk.ListBoxRow()
+    row._focus_tree_row = tree.get_item(0)
+    application._on_sidebar_row_activated(None, row)
+
+
+date = "September 25, 2026"
+minute_labels = {
+    1: replace(labels[1], record_type="RT", citation_prefix="2RT", citation_label="2RT 42",
+               transcript_page_number=42, series_id="rt2"),
+    2: replace(labels[2], record_type="CT", citation_prefix="CT", citation_label="CT 46", series_id="ct"),
+    3: replace(labels[3], record_type="CT", citation_prefix="CT", citation_label="CT 47", series_id="ct"),
+    4: replace(labels[4], record_type="RT", citation_prefix="1RT", citation_label="1RT 42",
+               transcript_page_number=42, series_id="rt1"),
+}
+
+
+def set_minute_boundaries():
+    app = application
+    install_labels(minute_labels)
+    app._hearing_boundaries = (core.RecordBoundary(date, 1, 1),
+                               core.RecordBoundary("September 26, 2026", 4, 4))
+    app._minute_boundaries = (core.RecordBoundary(date, 2, 3),)
+    app._reading_pages = frozenset({1, 4})
+
+
+def minute_order_steps(height):
+    app = application
+    set_minute_boundaries()
+    hearing_path = bundle / "text_pages/0001.txt"
+    hearing_text = ("THE COURT: " + "\n".join(
+        f"Synthetic wrapped testimony line {i}. The record is being read aloud." for i in range(140)))
+    hearing_path.write_text(hearing_text)
+    opener, banner = app._minute_order_button, app._minute_order_return_button
+    toolbar = banner.get_prev_sibling()
+    assert banner.get_next_sibling() is app._split_view
+    shortcut = app.lookup_action("toggle_minute_order")
+    assert app.get_accels_for_action("app.toggle_minute_order") == ["<Shift><Control>m"]
+    style = Adw.StyleManager.get_default()
+    if os.environ.get("ADW_DEBUG_HIGH_CONTRAST") == "1":
+        assert style.get_high_contrast()
+    activate_toc(2)
+    assert app._current_page_number() == 2 and not banner.get_visible() and not opener.get_visible()
+    app._show_page_from_link("4")  # Same printed page as the origin, but no matching date.
+    shortcut.activate(None)
+    assert app._current_page_number() == 4 and not opener.get_visible() and not banner.get_visible()
+    app._show_page_from_link("1")
+    app.win.set_default_size(900, 700)
+    app._grep_entry.grab_focus()
+    yield
+    assert app._reading_presentation.diagnostic == "readable"
+    adjustment = app.scroller.get_vadjustment()
+    adjustment.set_value(248)
+    yield
+    assert adjustment.get_value() == 248
+    split_y = bounds(app._split_view).get_y()
+    check_allocations(height)
+    opener.grab_focus()
+    opener.emit("clicked")
+    yield
+    assert not opener.get_visible() and banner.get_visible() and banner.is_focus()
+    assert banner.get_label() == "Back to hearing (2RT 42)"
+    assert app._current_page_number() == 2 and app._current_page_citation_for_clipboard() == "(CT 46.)"
+    banner_rect = bounds(banner)
+    assert banner_rect.get_width() == bounds(toolbar).get_width()
+    assert banner_rect.get_x() == bounds(toolbar).get_x()
+    for x in (banner_rect.get_x() + 5, banner_rect.get_x() + banner_rect.get_width() - 5):
+        assert app.win.pick(x, banner_rect.get_y() + 10, Gtk.PickFlags.DEFAULT) is banner
+    assert bounds(app._split_view).get_y() == split_y + 8 + banner_rect.get_height()
+    app._go_next()
+    assert app._current_page_number() == 3 and app._current_page_citation_for_clipboard() == "(CT 47.)"
+    app._go_next()
+    assert app._current_page_number() == 4 and app._current_page_citation_for_clipboard() == "(1RT 42.)"
+    assert banner.get_visible() and banner.is_focus()
+    app._go_prev()
+    assert app._current_page_number() == 3 and banner.get_visible()
+    app._go_next()
+    assert banner.activate()
+    yield
+    assert app._current_page_number() == 1 and app._current_page_citation_for_clipboard() == "(2RT 42.)"
+    assert not banner.get_visible() and opener.is_focus()
+    assert bounds(app._split_view).get_y() == split_y
+    assert abs(adjustment.get_value() - 248) < 1, adjustment.get_value()
+
+    app._grep_entry.grab_focus()
+    focus = app.win.get_focus()
+    assert app._set_show_image(True)
+    shortcut.activate(None)
+    assert not app._show_image and app.win.get_focus() is focus
+    anchor = app._minute_order_return.viewport
+    assert anchor is not None and anchor.source_offset > 0
+    app._reading_view_action.change_state(GLib.Variant("s", "original"))
+    app._go_next()
+    assert app._set_show_image(True) and banner.get_visible()
+    shortcut.activate(None)
+    yield
+    assert app._current_page_number() == 1 and not app._show_image and app.win.get_focus() is focus
+    iterator = app.textview.get_buffer().get_iter_at_offset(anchor.source_offset)
+    y = app.textview.get_iter_location(iterator).y - app.textview.get_visible_rect().y
+    assert abs(y - anchor.viewport_y) <= 1, (y, anchor)
+
+    # The same physical page is reopened after edits, without a stale scroll.
+    shortcut.activate(None)
+    assert app._minute_order_return.viewport.source_offset > 0
+    hearing_path.write_text("Updated synthetic source.\n" + hearing_text)
+    shortcut.activate(None)
+    yield
+    assert app._current_page_number() == 1 and not banner.get_visible()
+    assert adjustment.get_value() == 0
+    assert app.textview.get_buffer().get_start_iter().get_char() == "U"
+
+    shortcut.activate(None)
+    hearing_path.unlink()
+    shortcut.activate(None)
+    assert app._current_page_number() == 2 and not banner.get_visible()
+    hearing_path.write_text(hearing_text)
+    app._show_page_from_link("1")
+    shortcut.activate(None)
+    assert banner.get_visible()
+    app._scan_pages()
+    assert app._minute_order_return is None and not banner.get_visible()
+    set_minute_boundaries()
+    app._show_page_from_link("1")
+    shortcut.activate(None)
+    other_case = root / "empty-case"
+    (other_case / "text_pages").mkdir(parents=True)
+    app._apply_input_dir(other_case, persist=False)
+    assert app._minute_order_return is None and not banner.get_visible()
+    app._apply_input_dir(bundle, persist=False)
+    install_labels()
+    app._reading_view_action.change_state(GLib.Variant("s", "readable"))
 
 
 def steps():
@@ -202,12 +345,7 @@ def steps():
     app._page_number_entry.set_text("file 3")
     app._page_number_entry.emit("activate")
     assert app._citation_range_label.get_label() == "Cite RT 45–47"
-    toc_store = Gio.ListStore(item_type=core.FocusSidebarItem)
-    toc_store.append(core.FocusSidebarItem("Synthetic TOC", 2, kind="bookmark"))
-    toc_model = Gtk.TreeListModel.new(toc_store, False, True, lambda _item: None)
-    toc_row = Gtk.ListBoxRow()
-    toc_row._focus_tree_row = toc_model.get_item(0)
-    app._on_sidebar_row_activated(None, toc_row)
+    activate_toc(2)
     assert app._citation_range_label.get_label() == "Cite RT 45–46"
     app._go_prev()
     assert app._citation_range_label.get_label() == "Cite RT 45"
@@ -262,6 +400,11 @@ def steps():
     app._on_grep_next_hit_clicked(None)
     assert app.current_index == 2 and app._grep_active
     app._set_show_image(True)
+    # Make the detour opener available alongside all other toolbar controls.
+    app._transcript_page_index.by_file_page[3] = replace(long_labels[3], record_type="RT")
+    app._hearing_boundaries = (core.RecordBoundary(date, 3, 3),)
+    app._minute_boundaries = (core.RecordBoundary(date, 4, 4),)
+    app._refresh_minute_order_controls()
     populated()
     yield
     previous_search_width = None
@@ -283,6 +426,20 @@ def steps():
             check_allocations(height)
             assert "12345 RT 98765–98767" in range_button.get_tooltip_text()
             capture(f"{name}-{width}-long-image")
+            # Open and render a real accent banner with the same theme and width.
+            # Restoring synthetic state here keeps the complete toolbar fixture.
+            app._minute_order_return = module._HearingReturnPoint(3, long_labels[3].citation_label, None)
+            app._refresh_minute_order_controls()
+            yield
+            banner = app._minute_order_return_button
+            assert bounds(banner).get_width() == bounds(toolbar).get_width()
+            assert banner.get_color().equal(banner.get_style_context().lookup_color("accent_fg_color")[1])
+            check_allocations(height)
+            capture(f"{name}-{width}-banner-image")
+            app._minute_order_return = None
+            app._refresh_minute_order_controls()
+            yield
+    app._hearing_boundaries = app._minute_boundaries = ()
     app._set_show_image(False)
     app._clear_citation_extent()
     app._apply_grep("")
@@ -314,14 +471,15 @@ def steps():
     app.pages = [1, 2, 3, 4]
     app.current_index = 0
     install_labels()
-    # Leave a coherent long-label synthetic selection for optional desktop checks.
+    yield from minute_order_steps(height)
+    # Leave a synthetic hearing with the two controls ready for native input.
     if os.environ.get("FOCUS_READER_NATIVE"):
-        install_labels(long_labels)
+        set_minute_boundaries()
         app._show_page_from_link("1")
-        range_button.emit("clicked")
-        app._show_page_from_link("3")
-        app._set_show_image(True)
-        populated()
+        app.win.set_default_size(1000, 700)
+        yield
+        app.scroller.get_vadjustment().set_value(248)
+        yield
     print("PASS; synthetic screenshots:", root, flush=True)
 
 

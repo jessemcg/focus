@@ -12,7 +12,6 @@ from focus.core import (
     load_transcript_page_index,
     parse_transcript_page_jump_query,
     record_boundary_date_for_page,
-    should_show_minute_order_return,
 )
 
 
@@ -400,25 +399,3 @@ def test_find_minute_order_boundary_ignores_unmatched_or_non_rt_pages(tmp_path) 
         )
         is None
     )
-
-
-def test_minute_order_return_stays_active_across_boundary_pages() -> None:
-    boundary = RecordBoundary("July 27, 2017", 689, 691)
-
-    assert should_show_minute_order_return(689, 22, boundary) is True
-    assert should_show_minute_order_return(690, 22, boundary) is True
-    assert should_show_minute_order_return(691, 22, boundary) is True
-
-
-def test_minute_order_return_stays_active_outside_boundary_until_used() -> None:
-    boundary = RecordBoundary("July 27, 2017", 689, 691)
-
-    assert should_show_minute_order_return(688, 22, boundary) is True
-    assert should_show_minute_order_return(692, 22, boundary) is True
-
-
-def test_minute_order_return_requires_pending_return_page() -> None:
-    boundary = RecordBoundary("July 27, 2017", 689, 691)
-
-    assert should_show_minute_order_return(690, None, boundary) is False
-    assert should_show_minute_order_return(None, 22, boundary) is False

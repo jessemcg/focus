@@ -128,10 +128,14 @@ class AiSettingsWindow(Adw.ApplicationWindow):
 
         display_row = Adw.ExpanderRow(
             title="Display",
-            subtitle="Fonts and text sizes",
+            subtitle="Transcript view, fonts and text sizes",
         )
         display_row.set_expanded(False)
         appearance_group.add(display_row)
+
+        self._transcript_view_row = Adw.ComboRow(title="Reporter’s transcript view")
+        self._transcript_view_row.set_model(Gtk.StringList.new([view.title() for view in TRANSCRIPT_VIEWS]))
+        display_row.add_row(self._transcript_view_row)
 
         ai_font_adjustment = Gtk.Adjustment(
             value=self.app.get_font_preferences()[1],
@@ -494,11 +498,15 @@ class AiSettingsWindow(Adw.ApplicationWindow):
         effort = self._selected_pi_thinking_level() if self._pi_thinking_selection_changed else self._original_pi_thinking_level
         base = (self._agent_widgets.pi_agent_command_row.get_text(), self._agent_widgets.speech_agent_source_row.get_text(),
                 self._record_font_size_row.get_value(), self._ai_font_size_row.get_value(), self._table_font_size_row.get_value(),
-                int(self._record_font_family_row.get_selected()),
+                int(self._record_font_family_row.get_selected()), self._selected_transcript_view(),
                 *(self._read_color_control_value(w, default) for w, default in (
                     (self._grep_highlight_color_control, DEFAULT_MATCH_COLOR),
                     (self._search_highlight_color_control, DEFAULT_SEARCH_HIGHLIGHT_COLOR))))
         return base, (key, effort), self._skill_draft
+
+    def _selected_transcript_view(self) -> str:
+        index = self._transcript_view_row.get_selected()
+        return TRANSCRIPT_VIEWS[index] if 0 <= index < len(TRANSCRIPT_VIEWS) else "readable"
 
     def _selected_pi_model(self) -> PiModel | None:
         selected = int(self.pi_model_row.get_selected())
@@ -819,6 +827,7 @@ class AiSettingsWindow(Adw.ApplicationWindow):
 
     def _load_settings(self) -> None:
         settings = load_ai_settings()
+        self._transcript_view_row.set_selected(TRANSCRIPT_VIEWS.index(settings.transcript_view))
         if self._agent_widgets is not None:
             self._agent_widgets.pi_agent_command_row.set_text(settings.pi_agent_command)
             self._agent_widgets.speech_agent_source_row.set_text(
@@ -907,6 +916,7 @@ class AiSettingsWindow(Adw.ApplicationWindow):
             pi_agent_command=pi_agent_command or DEFAULT_PI_AGENT_COMMAND,
             grep_highlight_color=grep_highlight_color,
             search_highlight_color=search_highlight_color,
+            transcript_view=self._selected_transcript_view(),
         )
         base, pi_baseline, skill_baseline = self._session.baseline
         draft_base, _, skill_draft = self._draft_snapshot()
@@ -941,19 +951,21 @@ class AiSettingsWindow(Adw.ApplicationWindow):
                 saved.append("Research Skills")
         if draft_base != base or not (pi_dirty or skill_dirty):
             try:
-                save_ai_settings(settings)
+                save_ai_settings(settings, fonts=(record_font_size, ai_font_size,
+                                                 table_font_size, record_font_family_name))
+            except (OSError, ValueError) as exc:
+                errors.append(f"Focus settings: {exc}. Unsaved drafts are retained.")
+            else:
+                base = draft_base
+                saved.append("Focus settings")
                 self.app.update_font_sizes(
                     font_size_pt=record_font_size,
                     ai_font_size_pt=ai_font_size,
                     table_font_size_pt=table_font_size,
                     record_font_family_name=record_font_family_name,
+                    persist=False,
                 )
                 self.app.on_ai_settings_saved(settings)
-            except Exception:
-                errors.append("Some settings may already have been written; drafts are retained.")
-            else:
-                base = draft_base
-                saved.append("Focus settings")
         self._session.baseline = base, pi_baseline, skill_baseline
         if saved:
             callback = getattr(self.app, "on_research_settings_changed", None)

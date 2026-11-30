@@ -2,7 +2,7 @@
 
 Run with project-env's explicit disposable source/environment overrides. Set
 FOCUS_READING_INSPECT_SECONDS (max 300) to hold the synthetic window for desktop
-inspection after assertions. No clipboard/Prose/model calls or settings saves.
+inspection after assertions. Only synthetic settings are saved; no Prose or model calls.
 """
 from __future__ import annotations
 
@@ -12,9 +12,11 @@ import os
 import weakref
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import traceback
+from unittest.mock import patch
 
 from transcript_reading_fixtures import FOOTER, detached_page, flattened_page, short_flattened_page
 
@@ -78,26 +80,8 @@ def text():
 
 def choose_view(view):
     app.lookup_action("transcript-view").activate(GLib.Variant("s", view))
-    app._reading_controls.popdown()
     assert app._reading_view_action.get_state().get_string() == view
-    assert app._reading_controls.get_label() == view.title()
     assert app._reading_mode == (view == "readable")
-
-
-def assert_selector_style():
-    def labels(widget):
-        if isinstance(widget, Gtk.Label):
-            yield widget
-        child = widget.get_first_child()
-        while child:
-            yield from labels(child)
-            child = child.get_next_sibling()
-
-    # Inspect only the collapsed button, not the popover's separate menu labels.
-    label, = labels(app._reading_controls.get_first_child())
-    assert label.get_text() == app._reading_controls.get_label()
-    assert label.get_pango_context().get_font_description().get_weight() == module.Pango.Weight.NORMAL
-    assert app._reading_controls.get_opacity() == 1.0  # Focus/hover stays undimmed.
 
 
 def assert_speaker_tags():
@@ -117,22 +101,13 @@ def steps():
     app.win.set_default_size(1400, 900)
     yield
     assert app._reading_pages == frozenset({1, 3, 4, 5, 6, 7, 8})
-    assert app._reading_controls.get_visible()
-    assert isinstance(app._reading_controls, Gtk.MenuButton)
-    assert app._reading_controls.has_css_class("flat")
-    assert app._reading_controls.has_css_class("focus-reading-view")
-    assert_selector_style()
-    menu = app._reading_controls.get_menu_model()
-    assert menu.get_n_items() == 2
-    for i, view in enumerate(("readable", "original")):
-        assert menu.get_item_attribute_value(i, "label", None).get_string() == view.title()
-        assert menu.get_item_attribute_value(i, "action", None).get_string() == "app.transcript-view"
-        assert menu.get_item_attribute_value(i, "target", None).get_string() == view
+    assert app._reading_mode and not core.CONFIG_FILE.exists()
+    assert not hasattr(app, "_reading_controls")  # No selector in the reader toolbar.
     initial = app._reading_presentation
     choose_view("readable")  # The current choice must not reload or move text.
     app._reading_view_action.change_state(GLib.Variant("s", "unsupported"))
     assert app._reading_presentation is initial
-    assert app._reading_controls.get_label() == "Readable"
+    assert app._reading_view_action.get_state().get_string() == "readable"
     del initial
     assert "Q. DID YOU SEE THE DOCUMENT?" in text()
     assert "**NO ORDER**" in text()  # Literal punctuation, never Markdown.
@@ -147,17 +122,10 @@ def steps():
     # Let Wayland's initial PRIMARY ownership round trip settle, just as the
     # separate selection and toolbar-click input events do in normal use.
     yield
-    app._reading_controls.popup()
-    yield
-    assert app._reading_controls.get_popover().get_visible()
     choose_view("original")
     yield
-    assert not app._reading_controls.get_popover().get_visible()
     assert text() == source_text
-    assert_selector_style()
     assert "DID YOU" in app._get_main_text_selection()
-    app._reading_controls.popup()
-    yield
     choose_view("readable")
     yield
     assert app._get_main_text_selection() == visible
@@ -179,9 +147,58 @@ def steps():
     buf = app.textview.get_buffer()
     tag = buf.get_tag_table().lookup("match-highlight")
     assert tag in buf.get_iter_at_offset(display[0]).get_tags()
-    choose_view("original")
+    app.win.set_default_size(900, 550)
     yield
+    buf.select_range(buf.get_iter_at_offset(display[0]), buf.get_iter_at_offset(display[1]))
+    assert not core.CONFIG_FILE.exists()  # The compatibility action was session-only.
+    with patch.object(module.AiSettingsWindow, "_load_pi_models"):
+        settings = app._ensure_ai_settings_window()
+    settings.present()
+    from focus.ui.settings_navigation import descendants
+    display_expander = next(w for w in descendants(settings._navigation.pages["home"])
+                           if isinstance(w, module.Adw.ExpanderRow) and w.get_title() == "Display")
+    display_expander.set_expanded(True)
+    row = settings._transcript_view_row
+    assert row in tuple(descendants(display_expander))
+    assert row.get_selected() == 0
+    row.set_selected(1)
+    yield
+    assert app._reading_mode and app._get_main_text_selection() == visible
+    app.scroller.get_vadjustment().set_value(132)
+    yield
+    anchor = app._capture_record_viewport(1, source_text)
+    assert anchor is not None and anchor.source_offset > 0
+    with patch.object(app, "_load_current", wraps=app._load_current) as load:
+        settings._navigation.save_buttons["home"].emit("clicked")
+        load.assert_called_once()
+    yield
+    iterator = buf.get_iter_at_offset(anchor.source_offset)
+    y = app.textview.get_iter_location(iterator).y - app.textview.get_visible_rect().y
+    assert abs(y - anchor.viewport_y) <= 1, (y, anchor)
+    assert settings.get_visible() and display_expander.get_expanded()
+    assert text() == source_text and not app._reading_mode
     assert identity == (app.current_index, app._grep_match_order, app._grep_current_match_index)
+    assert tag in buf.get_iter_at_offset(hit[0]).get_tags()
+    a, b = buf.get_selection_bounds()
+    assert (a.get_offset(), b.get_offset()) == hit
+    assert core.load_ai_settings().transcript_view == "original"
+    saved_bytes = core.CONFIG_FILE.read_bytes()
+    row.set_selected(0)
+    settings.close()
+    assert settings._session.dialog is not None
+    settings._session.dialog.response("discard")
+    yield
+    assert not settings.get_visible() and not app._reading_mode
+    assert core.CONFIG_FILE.read_bytes() == saved_bytes
+    # Verify startup in a fresh process, with the same disposable config and case.
+    subprocess.run([sys.executable, "-c", """
+from pathlib import Path
+import sys
+from focus import app, core
+core.CONFIG_FILE = Path(sys.argv[1])
+focus = app.Focus(input_override=Path(sys.argv[2]))
+assert not focus._reading_mode
+""", str(core.CONFIG_FILE), str(bundle)], cwd=sandbox, check=True, timeout=15)
     app._scroll_to_current_grep_match()
     yield
     assert scrolls[-1] == hit[0]
@@ -194,7 +211,6 @@ def steps():
     app.win.set_default_size(900, 700)
     yield
     assert "Q. DID YOU SEE THE DOCUMENT?" in text()
-    assert_selector_style()  # Reloading display CSS must retain the quiet style.
     reading = app._reading_presentation
     app._load_summary_from_path(summary)
     yield
@@ -210,20 +226,19 @@ def steps():
     assert app._reading_presentation is reading and "**NO ORDER**" in text()
     app.current_index = 1
     app._load_current()
-    assert not app._reading_controls.get_visible() and app._reading_presentation is None
+    assert not app._reading_status.get_visible() and app._reading_presentation is None
     app.current_index = 2
     app._load_current()
     assert app._reading_status.get_visible()
-    assert app._reading_controls.get_label() == "Readable"
     assert text() == texts[2]
     choose_view("original")
     assert not app._reading_status.get_visible() and text() == texts[2]
     app.current_index = 1
     app._load_current()
-    assert not app._reading_controls.get_visible()
+    assert not app._reading_status.get_visible()
     app.current_index = 2
     app._load_current()
-    assert app._reading_controls.get_visible() and app._reading_controls.get_label() == "Original"
+    assert not app._reading_status.get_visible()
     assert not app._reading_mode and text() == texts[2]
     choose_view("readable")
     assert app._reading_status.get_visible() and text() == texts[2]
@@ -301,7 +316,7 @@ def steps():
     assert text() == "THE COURT: NO."
     (bundle / "text_pages/0004.txt").unlink()
     app._load_current()
-    assert app._reading_presentation is None and not app._reading_controls.get_visible()
+    assert app._reading_presentation is None and not app._reading_status.get_visible()
     app._scan_pages()
     assert app._reading_presentation is None
     app.current_index = 0
@@ -320,7 +335,7 @@ def steps():
     empty = root / "empty-case"
     (empty / "text_pages").mkdir(parents=True)
     app._apply_input_dir(empty, persist=False)
-    assert app._reading_presentation is None and not app._reading_controls.get_visible()
+    assert app._reading_presentation is None and not app._reading_status.get_visible()
     (empty / "text_pages/0001.txt").write_text("UNKNOWN CASE TEXT.")
     app._apply_input_dir(empty, persist=False)
     assert not app._reading_pages and app._reading_presentation is None
@@ -328,7 +343,7 @@ def steps():
     app._apply_input_dir(bundle, persist=False)
     yield
     assert app._reading_presentation is not None and "Q. DID YOU SEE THE DOCUMENT?" in text()
-    assert not core.CONFIG_FILE.exists()
+    assert core.CONFIG_FILE.read_bytes() == saved_bytes
     print("PASS transcript reading; disposable state:", root, flush=True)
     hold = min(300, max(0, int(os.environ.get("FOCUS_READING_INSPECT_SECONDS", "0"))))
     if hold:

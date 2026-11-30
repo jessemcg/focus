@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 from focus import core
 
 
@@ -72,3 +74,28 @@ def test_explicit_settings_save_preserves_established_cleanup():
         if key not in removed and key != core.CONFIG_KEY_PI_AGENT_COMMAND:
             assert saved[key] == value
     assert saved[core.CONFIG_KEY_PI_AGENT_COMMAND] == "/usr/bin/false"
+
+
+@pytest.mark.parametrize("value, expected", [(None, "readable"), ([], "readable"),
+                                             ("unknown", "readable"), ("original", "original")])
+def test_transcript_view_config_default_and_roundtrip(monkeypatch, tmp_path, value, expected):
+    path = tmp_path / "focus.json"
+    monkeypatch.setattr(core, "CONFIG_FILE", path)
+    if value is not None:
+        path.write_text(json.dumps({"transcript_view": value}))
+    before = path.read_bytes() if path.exists() else None
+    settings = core.load_ai_settings()
+    assert settings.transcript_view == expected
+    assert (path.read_bytes() if path.exists() else None) == before
+
+    settings.transcript_view = "original"
+    core.save_ai_settings(settings, fonts=(18, 19, 20, core.RECORD_FONT_FAMILY_OPTIONS[0][0]))
+    assert core.load_ai_settings().transcript_view == "original"
+    assert core.load_font_preferences() == (18, 19, 20)
+
+
+def test_explicit_focus_settings_save_propagates_io_failure(monkeypatch, tmp_path):
+    monkeypatch.setattr(core, "CONFIG_FILE", tmp_path)  # A directory cannot be written as config.json.
+    settings = core.load_ai_settings()
+    with pytest.raises(IsADirectoryError):
+        core.save_ai_settings(settings)

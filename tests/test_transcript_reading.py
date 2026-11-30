@@ -204,7 +204,6 @@ def test_presentation_does_not_leak_between_pages_modes_or_fallbacks():
     class Harness:
         _reading_pages = frozenset({1, 2})
         _reading_mode = True
-        _reading_controls = None
         _reading_status = None
         _render_page_display = Focus._render_page_display
 

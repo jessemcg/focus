@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 import queue
 import sys
@@ -103,6 +104,20 @@ class _AnswerPDFRequest:
     cancelled: bool = False
 
 
+@dataclass(frozen=True)
+class _RecordViewportAnchor:
+    source_digest: bytes
+    source_offset: int
+    viewport_y: int
+
+
+@dataclass(frozen=True)
+class _HearingReturnPoint:
+    file_page: int
+    citation_label: str
+    viewport: _RecordViewportAnchor | None
+
+
 class Focus(Adw.Application):
     def __init__(self, *, input_override: Path | None = None) -> None:
         super().__init__(
@@ -137,8 +152,7 @@ class Focus(Adw.Application):
         self._transcript_page_index = TranscriptPageIndex({}, {}, {})
         self._hearing_boundaries: tuple[RecordBoundary, ...] = ()
         self._minute_boundaries: tuple[RecordBoundary, ...] = ()
-        self._minute_order_return_page: int | None = None
-        self._minute_order_return_boundary: RecordBoundary | None = None
+        self._minute_order_return: _HearingReturnPoint | None = None
         self.current_index: int = 0
 
         self.win: Adw.ApplicationWindow | None = None
@@ -184,6 +198,7 @@ class Focus(Adw.Application):
         self._page_total_label: Gtk.Label | None = None
         self._show_transcript_breakdown_action: Gio.SimpleAction | None = None
         self._minute_order_button: Gtk.Button | None = None
+        self._minute_order_return_button: Gtk.Button | None = None
         self._current_page_citation_button: Gtk.Button | None = None
         self._citation_range_button: Gtk.Button | None = None
         self._citation_range_label: Gtk.Label | None = None
@@ -206,12 +221,13 @@ class Focus(Adw.Application):
         self._grep_search_cancel_event: threading.Event | None = None
         self._grep_search_generation = 0
 
+        self._ai_settings = load_ai_settings()
         self._reading_pages: frozenset[int] = frozenset()
-        self._reading_mode = True
+        self._reading_mode = self._ai_settings.transcript_view == "readable"
         self._reading_presentation: Presentation | None = None
         self._reading_page: int | None = None
         self._reading_snapshot = None
-        self._reading_controls: Gtk.MenuButton | None = None
+        self._record_viewport_tick: int | None = None
         self._reading_view_action: Gio.SimpleAction | None = None
         self._reading_status: Gtk.Label | None = None
         self._page_cache: dict[int, str] = {}
@@ -300,7 +316,6 @@ class Focus(Adw.Application):
         self._ai_status_label: Gtk.Label | None = None
         self._ai_spinner: Gtk.Spinner | None = None
         self._ai_settings_window: AiSettingsWindow | None = None
-        self._ai_settings: AiSettings = load_ai_settings()
         self._research_skills_picker: ResearchSkillsPicker | None = None
         self._skill_launch_token: object | None = None
         self._skill_replacement_dialog: Adw.MessageDialog | None = None
@@ -439,12 +454,14 @@ class Focus(Adw.Application):
         self._clear_citation_extent()
         self._stop_grep_search_if_running()
         self._grep_search_generation += 1
+        self._minute_order_return = None
+        if self._minute_order_return_button:
+            self._minute_order_return_button.set_visible(False)
+        self._cancel_record_viewport_restore()
         self._reading_presentation = None
         self._reading_page = None
         self._reading_snapshot = None
         self._reading_pages = frozenset()
-        if self._reading_controls:
-            self._reading_controls.set_visible(False)
         if self._reading_status:
             self._reading_status.set_visible(False)
         self._category_base_index = {}
@@ -468,8 +485,6 @@ class Focus(Adw.Application):
         self._minute_boundaries = load_record_boundaries(
             self._record_layout.minutes_boundaries_path
         )
-        self._minute_order_return_page = None
-        self._minute_order_return_boundary = None
         text_dir = self.text_dir
         if not text_dir.exists():
             return
@@ -1322,7 +1337,6 @@ class Focus(Adw.Application):
         page_controls.append(self._page_total_label)
 
         self._record_boundary_date_label = Gtk.Label(label="")
-        self._record_boundary_date_label.add_css_class("dim-label")
         # Keep the complete date at its natural width; the expanding search
         # entry yields space instead of truncating record metadata.
         self._record_boundary_date_label.set_ellipsize(Pango.EllipsizeMode.NONE)
@@ -1335,33 +1349,16 @@ class Focus(Adw.Application):
 
         self._minute_order_button = Gtk.Button()
         self._minute_order_button.add_css_class("flat")
+        self._minute_order_button.add_css_class("focus-minute-order-open")
         self._minute_order_button.set_valign(Gtk.Align.CENTER)
-        self._minute_order_button.set_child(
-            self._build_header_icon("text-x-generic-symbolic", "document-open-symbolic")
-        )
-        self._minute_order_button.set_tooltip_text("Open the minute order for this RT page")
-        self._minute_order_button.set_sensitive(False)
+        self._minute_order_button.set_child(Adw.ButtonContent(
+            icon_name="text-x-generic-symbolic", label="Minute order",
+        ))
+        self._set_accessible_label(self._minute_order_button, "Minute order")
+        self._minute_order_button.set_tooltip_text("Open the matching minute order (Ctrl+Shift+M)")
         self._minute_order_button.set_visible(False)
         self._minute_order_button.connect("clicked", self._on_minute_order_clicked)
         page_controls.append(self._minute_order_button)
-        view = "readable" if self._reading_mode else "original"
-        self._reading_view_action = Gio.SimpleAction.new_stateful(
-            "transcript-view", GLib.VariantType.new("s"), GLib.Variant("s", view))
-        self._reading_view_action.connect("change-state", self._on_reading_mode_changed)
-        self.add_action(self._reading_view_action)
-        view_menu = Gio.Menu()
-        view_menu.append("Readable", "app.transcript-view::readable")
-        view_menu.append("Original", "app.transcript-view::original")
-        self._reading_controls = Gtk.MenuButton(label=view.title())
-        self._reading_controls.add_css_class("flat")
-        self._reading_controls.add_css_class("focus-reading-view")
-        self._reading_controls.add_css_class("focus-reader-compact")
-        self._reading_controls.set_menu_model(view_menu)
-        self._reading_controls.set_tooltip_text(
-            "Transcript view. Display formatting only; source capitalization is preserved. "
-            "Gutter removal is conservative. Choose Original or the page image to verify."
-        )
-        page_controls.append(self._reading_controls)
         self._reading_status = Gtk.Label(label="Original fallback")
         self._reading_status.add_css_class("dim-label")
         self._reading_status.set_visible(False)
@@ -1487,6 +1484,13 @@ class Focus(Adw.Application):
         self._refresh_search_highlighted_button()
 
         document_shell.append(text_controls)
+
+        self._minute_order_return_button = Gtk.Button(hexpand=True, visible=False)
+        self._minute_order_return_button.add_css_class("flat")
+        self._minute_order_return_button.add_css_class("focus-minute-order-return")
+        self._minute_order_return_button.set_tooltip_text("Back to the hearing text (Ctrl+Shift+M)")
+        self._minute_order_return_button.connect("clicked", self._on_minute_order_clicked)
+        document_shell.append(self._minute_order_return_button)
         self._sync_image_return_button()
         self._update_page_nav_buttons()
 
@@ -2010,6 +2014,7 @@ class Focus(Adw.Application):
                   *, literal: bool = False) -> None:
         if not self.textview:
             return
+        self._cancel_record_viewport_restore()
         buf = self.textview.get_buffer()
         if literal:
             rendered_text, markdown_spans, orig_to_clean = text, [], []
@@ -2099,19 +2104,95 @@ class Focus(Adw.Application):
         presentation = getattr(self, "_reading_presentation", None)
         if presentation and presentation.diagnostic == "readable":
             start, _end = presentation.mapping.display_span(start, end)
+        self._cancel_record_viewport_restore()
         GLib.idle_add(self._scroll_current_record_offset, self._current_page_number(),
-                      self._reading_snapshot, start, False)
+                      self._reading_snapshot, start)
 
-    def _scroll_current_record_offset(self, page, snapshot, offset: int, anchor: bool) -> bool:
-        if page != self._current_page_number() or snapshot != self._reading_snapshot:
-            return False
-        if anchor and self.textview:
-            buffer = self.textview.get_buffer()
-            iterator = buffer.get_iter_at_offset(min(offset, buffer.get_char_count()))
-            self.textview.scroll_to_iter(iterator, 0.0, True, 0.0, 0.0)
-        else:
+    def _scroll_current_record_offset(self, page, snapshot, offset: int) -> bool:
+        if page == self._current_page_number() and snapshot == self._reading_snapshot:
             self._scroll_textview_to_offset(offset)
         return False
+
+    def _capture_record_viewport(self, page: int, source: str) -> _RecordViewportAnchor | None:
+        view = self.textview
+        if not view or not source:
+            return None
+        rect = view.get_visible_rect()
+        if rect.width <= 0 or rect.height <= 0:
+            return None
+        # Unlike get_line_at_y, this finds the visual line inside a wrapped paragraph.
+        _, iterator = view.get_iter_at_location(rect.x, rect.y)
+        if iterator is None:
+            return None
+        offset = iterator.get_offset()
+        presentation = self._reading_presentation
+        if presentation and presentation.diagnostic == "readable":
+            offset = presentation.mapping.source_span(offset, offset)[0]
+        elif page not in self._reading_pages:
+            _, _, mapping = _render_markdown_text(source)
+            offset = max(0, bisect.bisect_right(mapping, offset) - 1)
+        return _RecordViewportAnchor(
+            sha256(source.encode("utf-8")).digest(), offset,
+            view.get_iter_location(iterator).y - rect.y,
+        )
+
+    def _cancel_record_viewport_restore(self) -> None:
+        if self._record_viewport_tick is not None:
+            self.textview.remove_tick_callback(self._record_viewport_tick)
+            self._record_viewport_tick = None
+
+    def _restore_record_viewport(self, page: int, anchor: _RecordViewportAnchor | None) -> None:
+        view, scroller = self.textview, self.scroller
+        if anchor is None or view is None or scroller is None:
+            return
+        source = self._page_cache.get(page)
+        if source is None or sha256(source.encode("utf-8")).digest() != anchor.source_digest:
+            return
+        self._cancel_record_viewport_restore()
+        offset = anchor.source_offset
+        presentation = self._reading_presentation
+        if presentation and presentation.diagnostic == "readable":
+            offset = presentation.mapping.display_span(offset, offset)[0]
+        elif page not in self._reading_pages:
+            _, _, mapping = _render_markdown_text(source)
+            offset = self._map_markdown_offset(offset, mapping)
+        adjustment = scroller.get_vadjustment()
+        previous_geometry = None
+        positioned = False
+        settled_frames = 0
+        frames = 0
+        max_frames = 12
+
+        def restore(_widget: Gtk.Widget, _clock: Gdk.FrameClock) -> bool:
+            nonlocal previous_geometry, positioned, settled_frames, frames
+            rect = view.get_visible_rect()
+            lower, upper = adjustment.get_lower(), adjustment.get_upper() - adjustment.get_page_size()
+            geometry = (rect.width, rect.height, lower, upper)
+            stable_geometry = geometry == previous_geometry
+            previous_geometry = geometry
+            frames += 1
+            iterator = view.get_buffer().get_iter_at_offset(offset)
+            if not positioned and frames < max_frames:
+                if stable_geometry:
+                    # Validate the target line even if it is initially offscreen.
+                    view.scroll_to_iter(iterator, 0.0, True, 0.0, 0.0)
+                    positioned = True
+                return GLib.SOURCE_CONTINUE
+            value = adjustment.get_value()
+            target = value + view.get_iter_location(iterator).y - rect.y - anchor.viewport_y
+            target = max(lower, min(upper, target))
+            if abs(value - target) > 0.5:
+                adjustment.set_value(target)
+                settled_frames = 0
+            else:
+                settled_frames = settled_frames + 1 if stable_geometry else 0
+            if settled_frames < 2 and frames < max_frames:
+                return GLib.SOURCE_CONTINUE
+            self._record_viewport_tick = None
+            return GLib.SOURCE_REMOVE
+
+        # Box allocation and text wrapping may settle on different frames.
+        self._record_viewport_tick = view.add_tick_callback(restore)
 
     def _apply_page_marker_style(self, buf: Gtk.TextBuffer, text: str) -> None:
         self._append_page_marker_style(buf, text, 0)
@@ -2665,11 +2746,7 @@ class Focus(Adw.Application):
             "flowbox.focus-summary-controls > flowboxchild { "
             "background: none; box-shadow: none; "
             "}"
-            # Subdue only the collapsed selector's text/arrow, not its focus
-            # outline, hover background or the choices inside its popover.
-            "menubutton.focus-reading-view > button label { font-weight: normal; opacity: 0.55; }"
-            "menubutton.focus-reading-view > button arrow { opacity: 0.55; }"
-            "button.focus-reader-compact, menubutton.focus-reader-compact > button { "
+            "button.focus-reader-compact { "
             "min-width: 16px; padding-left: 3px; padding-right: 3px; }"
             "button.focus-citation-control { min-width: 0; padding-left: 6px; padding-right: 6px; }"
             "button.focus-citation-cancel { min-width: 16px; padding-left: 3px; padding-right: 3px; }"
@@ -2946,50 +3023,22 @@ class Focus(Adw.Application):
         )
         return boundary
 
-    def _viewing_return_minute_order(self) -> bool:
-        current_page = self._current_page_number()
-        return should_show_minute_order_return(
-            current_page,
-            self._minute_order_return_page,
-            self._minute_order_return_boundary,
-        )
-
-    def _sync_minute_order_return_state(self) -> None:
-        if self._minute_order_return_page is None:
+    def _refresh_minute_order_controls(self) -> None:
+        opener, banner = self._minute_order_button, self._minute_order_return_button
+        if opener is None or banner is None:
             return
-        if self._viewing_return_minute_order():
-            return
-        self._minute_order_return_page = None
-        self._minute_order_return_boundary = None
-
-    def _refresh_minute_order_button(self) -> None:
-        if not self._minute_order_button:
-            return
-        self._sync_minute_order_return_state()
-        if self._viewing_return_minute_order():
-            self._minute_order_button.set_visible(True)
-            self._minute_order_button.set_child(
-                self._build_header_icon("go-previous-symbolic", "edit-undo-symbolic")
-            )
-            self._minute_order_button.set_tooltip_text(
-                "Return to the RT page you came from (Ctrl+Shift+M)"
-            )
-            self._set_accessible_label(self._minute_order_button, "Return to hearing text")
-            self._minute_order_button.set_sensitive(True)
-            self._minute_order_button.add_css_class("focus-minute-order-return-active")
-            return
-
-        target = self._current_minute_order_boundary()
-        self._minute_order_button.set_visible(target is not None)
-        self._minute_order_button.remove_css_class("focus-minute-order-return-active")
-        self._minute_order_button.set_child(
-            self._build_header_icon("text-x-generic-symbolic", "document-open-symbolic")
-        )
-        self._minute_order_button.set_tooltip_text(
-            "Open minute-order text for this RT page (Ctrl+Shift+M)"
-        )
-        self._set_accessible_label(self._minute_order_button, "Open minute-order text")
-        self._minute_order_button.set_sensitive(target is not None)
+        point = self._minute_order_return
+        if point is not None:
+            banner.set_label(f"Back to hearing ({point.citation_label})")
+            banner.set_visible(True)
+            if opener.is_focus():
+                banner.grab_focus()
+            opener.set_visible(False)
+        else:
+            opener.set_visible(self._current_minute_order_boundary() is not None)
+            if banner.is_focus() and opener.get_visible():
+                opener.grab_focus()
+            banner.set_visible(False)
 
     def _refresh_record_boundary_date_label(self) -> None:
         if not self._record_boundary_date_label:
@@ -3351,7 +3400,7 @@ class Focus(Adw.Application):
                 if not literal:
                     _text,_styles,mapping = _render_markdown_text(display)
                     a,b = self._map_markdown_offset(a,mapping), self._map_markdown_offset(b,mapping)
-            GLib.idle_add(self._scroll_current_record_offset, destination.file_page, self._reading_snapshot, a, False)
+            GLib.idle_add(self._scroll_current_record_offset, destination.file_page, self._reading_snapshot, a)
         except (OSError, ValueError, UnicodeError):
             self._ai_transient_toast('Quotation source changed; exact highlighting disabled. Reload the record.')
 
@@ -4783,6 +4832,7 @@ class Focus(Adw.Application):
         ai_font_size_pt: int | None = None,
         table_font_size_pt: int | None = None,
         record_font_family_name: str | None = None,
+        persist: bool = True,
     ) -> None:
         base = self._font_size_pt
         ai = self._ai_font_size_pt
@@ -4801,12 +4851,8 @@ class Focus(Adw.Application):
         self._table_font_size_pt = table
         self._record_font_family_name = record_font_family
         self._record_font_family_css = _record_font_css_for_name(record_font_family)
-        save_font_preferences(
-            base,
-            ai,
-            table,
-            record_font_family_name=record_font_family,
-        )
+        if persist:
+            save_font_preferences(base, ai, table, record_font_family_name=record_font_family)
         self._apply_text_color(self._current_text_color)
         self._apply_table_font_size_to_current_buffer()
 
@@ -4823,12 +4869,14 @@ class Focus(Adw.Application):
         ai_font_size_pt: int | None = None,
         table_font_size_pt: int | None = None,
         record_font_family_name: str | None = None,
+        persist: bool = True,
     ) -> None:
         self._set_font_preferences(
             font_size_pt=font_size_pt,
             ai_font_size_pt=ai_font_size_pt,
             table_font_size_pt=table_font_size_pt,
             record_font_family_name=record_font_family_name,
+            persist=persist,
         )
 
     def update_ai_font_size(self, ai_font_size_pt: int) -> None:
@@ -4904,7 +4952,7 @@ class Focus(Adw.Application):
             self._page_forward_one_button.set_sensitive(enabled)
         if self._page_number_entry:
             self._page_number_entry.set_sensitive(bool(self.pages))
-        self._refresh_minute_order_button()
+        self._refresh_minute_order_controls()
         self._refresh_record_boundary_date_label()
         if self._page_total_label and self._page_number_entry:
             if self.pages and 0 <= self.current_index < len(self.pages):
@@ -4966,7 +5014,9 @@ class Focus(Adw.Application):
         path = self.page_to_path.get(page)
         if not path:
             return "", "", []
-        content = self._read_text_file(path)
+        return self._cache_page_text(page, self._read_text_file(path))
+
+    def _cache_page_text(self, page: int, content: str) -> tuple[str, str, list[int]]:
         normalized, norm_to_orig = normalize_text_for_search_with_map(content)
 
         self._page_cache[page] = content
@@ -5077,9 +5127,6 @@ class Focus(Adw.Application):
         self._reading_presentation = None
         self._reading_page = None
         eligible = _page in getattr(self, "_reading_pages", ())
-        controls = getattr(self, "_reading_controls", None)
-        if controls:
-            controls.set_visible(eligible)
         adjusted = [(start, end) for start, end in highlights or [] if end > start]
         if eligible and self._reading_mode:
             presentation = render_readable(content)
@@ -5095,69 +5142,57 @@ class Focus(Adw.Application):
             status.set_tooltip_text(presentation.diagnostic if presentation else "")
         return content, adjusted if adjusted else None
 
-    def _on_reading_mode_changed(self, action: Gio.SimpleAction, value: GLib.Variant) -> None:
-        view = value.get_string()
-        if view not in {"readable", "original"}:
-            return
+    def _on_reading_mode_changed(self, _action: Gio.SimpleAction, value: GLib.Variant) -> None:
+        self._set_transcript_view(value.get_string())
+
+    def _set_transcript_view(self, view: str) -> None:
         mode = view == "readable"
-        if mode == self._reading_mode:
+        if view not in TRANSCRIPT_VIEWS or mode == self._reading_mode:
             return
-        buffer = self.textview.get_buffer() if self.textview else None
-        selection = buffer.get_selection_bounds() if buffer else ()
+        self._reading_mode = mode
+        if self._reading_view_action:
+            self._reading_view_action.set_state(GLib.Variant("s", view))
+        page = self._current_page_number()
+        if page not in self._reading_pages or self.textview is None:
+            return
+
+        source = self._page_cache.get(page)
+        anchor = self._capture_record_viewport(page, source) if source is not None else None
+        buffer = self.textview.get_buffer()
+        selection = buffer.get_selection_bounds()
         old = self._reading_presentation
-        mapped = old and old.diagnostic == "readable"
         source_selection = None
         if selection:
             a, b = (it.get_offset() for it in selection)
-            source_selection = old.mapping.source_span(a, b) if mapped else (a, b)
-        anchor = 0
-        if self.textview:
-            rect = self.textview.get_visible_rect()
-            anchor = self.textview.get_line_at_y(rect.y)[0].get_offset()
-        if mapped:
-            anchor = old.mapping.source_span(anchor, anchor)[0]
-        self._reading_mode = mode
-        action.set_state(value)
-        if self._reading_controls:
-            self._reading_controls.set_label(view.title())
-        self._load_current()
-        new = self._reading_presentation
-        if new and new.diagnostic == "readable":
-            anchor = new.mapping.display_span(anchor, anchor)[0]
-            if source_selection:
-                source_selection = new.mapping.display_span(*source_selection)
-        if buffer and source_selection:
-            a, b = source_selection
+            source_selection = old.mapping.source_span(a, b) if old and old.diagnostic == "readable" else (a, b)
+        self._load_current(scroll_to_hit=anchor is None)
+        if self._reading_snapshot is None or source != self._page_cache.get(page):
+            return
+        if source_selection is not None:
+            new = self._reading_presentation
+            a, b = (new.mapping.display_span(*source_selection)
+                    if new and new.diagnostic == "readable" else source_selection)
             buffer.select_range(buffer.get_iter_at_offset(a), buffer.get_iter_at_offset(b))
-        # Run after _set_text's top reset and active-hit scroll. Mode switches
-        # preserve the reading anchor; subsequent hit navigation still scrolls.
-        GLib.idle_add(self._scroll_current_record_offset, self._current_page_number(),
-                      self._reading_snapshot, anchor, True)
+        self._restore_record_viewport(page, anchor)
 
-    def _load_current(self) -> None:
+    def _load_current(self, *, verified_text: str | None = None, scroll_to_hit: bool = True) -> None:
         self._refresh_category_appearance()
         if not self.pages:
             self._reading_presentation = None
             self._reading_page = None
             self._reading_snapshot = None
-            if self._reading_controls:
-                self._reading_controls.set_visible(False)
             if self._reading_status:
                 self._reading_status.set_visible(False)
-            if self.textview:
-                self.textview.get_buffer().set_text("")
+            self._set_text("")
             self._clear_image_preview()
             self._set_show_image(False, silent=True)
             return
         page = self.pages[self.current_index]
-        self._sync_minute_order_return_state()
         path = self.page_to_path.get(page)
-        if not path or not path.exists():
+        if path is None or (verified_text is None and not path.exists()):
             self._reading_presentation = None
             self._reading_page = None
             self._reading_snapshot = None
-            if self._reading_controls:
-                self._reading_controls.set_visible(False)
             if self._reading_status:
                 self._reading_status.set_visible(False)
             display_text, highlight_spans = f"Missing file for page {page:04d}", None
@@ -5178,7 +5213,10 @@ class Focus(Adw.Application):
             self._page_search_cache.pop(page, None)
             self._page_search_map_cache.pop(page, None)
         self._reading_snapshot = snapshot
-        content, _, _ = self._read_page_text(page)
+        if verified_text is None:
+            content, _, _ = self._read_page_text(page)
+        else:
+            content, _, _ = self._cache_page_text(page, verified_text)
         if previous_content is not None and previous_content != content:
             self._clear_grep_state()
             self._grep_search_generation += 1
@@ -5195,7 +5233,7 @@ class Focus(Adw.Application):
             self._show_image_update_visible()
         self._update_header()
         self._sync_sidebar_active_page(scroll=True)
-        if self._grep_hits.get(page):
+        if scroll_to_hit and self._grep_hits.get(page):
             self._scroll_to_current_grep_match()
 
     def _clear_grep_state(self) -> None:
@@ -5696,6 +5734,12 @@ class Focus(Adw.Application):
         open_ai_settings = Gio.SimpleAction.new("open_ai_settings", None)
         open_ai_settings.connect("activate", self._on_open_ai_settings)
         self.add_action(open_ai_settings)
+
+        view = "readable" if self._reading_mode else "original"
+        self._reading_view_action = Gio.SimpleAction.new_stateful(
+            "transcript-view", GLib.VariantType.new("s"), GLib.Variant("s", view))
+        self._reading_view_action.connect("change-state", self._on_reading_mode_changed)
+        self.add_action(self._reading_view_action)
 
         for action_name, source in {
             "show_minutes_summary": SUMMARY_SOURCE_MINUTES,
@@ -6254,6 +6298,8 @@ class Focus(Adw.Application):
             return True
         self._cancel_answer_pdf_request()
         self._clear_citation_extent()
+        self._minute_order_return = None
+        self._cancel_record_viewport_restore()
         self._stop_grep_search_if_running()
         self._stop_agent_terminal()
         self._stop_agent_answer_polling()
@@ -6285,10 +6331,8 @@ class Focus(Adw.Application):
         self._ai_settings = settings
         self._ensure_summary_search_tags()
         self._refresh_ai_quote_colors()
-        self._apply_text_color(self._current_text_color)
-        if self.textview:
-            self._load_current()
-        self._transient_toast("AI settings updated.")
+        self._ensure_highlight_tag()
+        self._set_transcript_view(settings.transcript_view)
 
     def _apply_input_dir(self, path: Path, *, persist: bool = True) -> None:
         target = path.expanduser()
@@ -6378,30 +6422,52 @@ class Focus(Adw.Application):
     def _on_minute_order_clicked(self, _button: Gtk.Button) -> None:
         self._toggle_minute_order_view()
 
-    def _toggle_minute_order_view(self) -> None:
-        if not self.pages:
-            return
-        if self._viewing_return_minute_order() and self._minute_order_return_page is not None:
-            return_page = self._minute_order_return_page
-            self._minute_order_return_page = None
-            self._minute_order_return_boundary = None
-            self._set_show_image(False, silent=True)
-            self._show_page_from_link(str(return_page))
-            return
+    def _read_exact_record_page(self, page: int) -> tuple[int, str] | None:
+        index = bisect.bisect_left(self.pages, page)
+        path = self.page_to_path.get(page)
+        if index >= len(self.pages) or self.pages[index] != page or path is None:
+            return None
+        try:
+            if path.is_file():
+                return index, path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            pass
+        return None
 
-        current_page = self._current_page_number()
-        target = self._current_minute_order_boundary()
-        if current_page is None or target is None:
-            self._transient_toast("No matching minute order for this page.")
-            return
-        target_path = self.page_to_path.get(target.start_page)
-        if target.start_page not in self.pages or target_path is None or not target_path.is_file():
-            self._transient_toast("Minute-order text is unavailable.")
-            return
-        self._minute_order_return_page = current_page
-        self._minute_order_return_boundary = target
+    def _toggle_minute_order_view(self) -> None:
+        point = self._minute_order_return
+        if point is not None:
+            self._minute_order_return = None
+            destination = self._read_exact_record_page(point.file_page)
+            if destination is None:
+                self._refresh_minute_order_controls()
+                self._transient_toast("Cannot return: the hearing page is no longer available.")
+                return
+        else:
+            if not self.pages:
+                return
+            label = self._current_transcript_page_label()
+            target = self._current_minute_order_boundary()
+            if label is None or target is None:
+                self._transient_toast("No matching minute order for this page.")
+                return
+            destination = self._read_exact_record_page(target.start_page)
+            if destination is None:
+                self._transient_toast("Minute-order text is unavailable.")
+                return
+            source = self._page_cache.get(label.file_page)
+            anchor = (self._capture_record_viewport(label.file_page, source)
+                      if self._reading_snapshot is not None and source is not None else None)
+            self._minute_order_return = _HearingReturnPoint(label.file_page, label.citation_label, anchor)
+
+        index, content = destination
         self._set_show_image(False, silent=True)
-        self._show_page_from_link(str(target.start_page))
+        self.current_index = index
+        if self._grep_active or self._grep_search_thread:
+            self._clear_grep_state()
+        self._load_current(verified_text=content)
+        if point is not None:
+            self._restore_record_viewport(point.file_page, point.viewport)
 
     def _on_page_number_activate(self, entry: Gtk.Entry) -> None:
         if not self.pages:

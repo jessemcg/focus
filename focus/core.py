@@ -89,6 +89,8 @@ CONFIG_KEY_TABLE_FONT_SIZE_PT = "table_font_size_pt"
 CONFIG_KEY_RECORD_FONT_FAMILY = "record_font_family"
 CONFIG_KEY_GREP_HIGHLIGHT_COLOR = "grep_highlight_color"
 CONFIG_KEY_SEARCH_HIGHLIGHT_COLOR = "search_highlight_color"
+CONFIG_KEY_TRANSCRIPT_VIEW = "transcript_view"
+TRANSCRIPT_VIEWS = ("readable", "original")
 DEFAULT_INPUT_DIR = Path.home().resolve(strict=False)
 CASE_NAME_FILENAME = "case_name.txt"
 EMBEDDED_AI_PANEL_HEIGHT_DIVISOR = 3
@@ -556,7 +558,7 @@ def _read_config() -> dict[str, Any]:
     return {}
 
 
-def _write_config(config: dict[str, Any]) -> None:
+def _write_config(config: dict[str, Any], *, strict: bool = False) -> None:
     serializable: dict[str, Any] = {}
     for key, value in config.items():
         if not isinstance(key, str):
@@ -569,7 +571,8 @@ def _write_config(config: dict[str, Any]) -> None:
         CONFIG_FILE.parent.mkdir(parents=True, exist_ok=True)
         CONFIG_FILE.write_text(json.dumps(serializable, indent=2), encoding="utf-8")
     except OSError:
-        pass
+        if strict:
+            raise
 
 
 def _normalize_input_dir(path: Path) -> Path:
@@ -919,14 +922,6 @@ def record_boundary_date_for_page(
     return hearing.date if hearing else ""
 
 
-def should_show_minute_order_return(
-    current_page: int | None,
-    return_page: int | None,
-    return_boundary: RecordBoundary | None,
-) -> bool:
-    return current_page is not None and return_page is not None
-
-
 def load_transcript_page_index(path: Path) -> TranscriptPageIndex:
     if not path.exists():
         return TranscriptPageIndex({}, {}, {})
@@ -1249,6 +1244,18 @@ def save_font_preferences(
     record_font_family_name: str | None = None,
 ) -> None:
     config = _read_config()
+    _store_font_preferences(config, font_size_pt, ai_font_size_pt, table_font_size_pt,
+                            record_font_family_name)
+    _write_config(config)
+
+
+def _store_font_preferences(
+    config: dict[str, Any],
+    font_size_pt: int,
+    ai_font_size_pt: int,
+    table_font_size_pt: int,
+    record_font_family_name: str | None,
+) -> None:
     config[CONFIG_KEY_FONT_SIZE_PT] = int(font_size_pt)
     config[CONFIG_KEY_AI_FONT_SIZE_PT] = int(ai_font_size_pt)
     config[CONFIG_KEY_TABLE_FONT_SIZE_PT] = int(table_font_size_pt)
@@ -1256,7 +1263,6 @@ def save_font_preferences(
         config[CONFIG_KEY_RECORD_FONT_FAMILY] = _normalize_record_font_family_name(
             record_font_family_name
         )
-    _write_config(config)
 
 
 @dataclass
@@ -1265,6 +1271,7 @@ class AiSettings:
     grep_highlight_color: str
     search_highlight_color: str
     pi_agent_command: str = DEFAULT_PI_AGENT_COMMAND
+    transcript_view: str = "readable"
 
 
 def discover_pi_agent_command(
@@ -1441,10 +1448,19 @@ def load_ai_settings() -> AiSettings:
         grep_highlight_color=_coerce_color_value(str(config.get(CONFIG_KEY_GREP_HIGHLIGHT_COLOR, "") or ""), DEFAULT_MATCH_COLOR),
         search_highlight_color=_coerce_color_value(str(config.get(CONFIG_KEY_SEARCH_HIGHLIGHT_COLOR, "") or ""), DEFAULT_SEARCH_HIGHLIGHT_COLOR),
         pi_agent_command=str(config.get(CONFIG_KEY_PI_AGENT_COMMAND, DEFAULT_PI_AGENT_COMMAND) or DEFAULT_PI_AGENT_COMMAND).strip(),
+        transcript_view=_normalize_transcript_view(config.get(CONFIG_KEY_TRANSCRIPT_VIEW)),
     )
 
 
-def save_ai_settings(settings: AiSettings) -> None:
+def _normalize_transcript_view(value: object) -> str:
+    return "original" if value == "original" else "readable"
+
+
+def save_ai_settings(
+    settings: AiSettings,
+    *,
+    fonts: tuple[int, int, int, str] | None = None,
+) -> None:
     config = _read_config()
     for key in OBSOLETE_SEARCH_CONFIG_KEYS:
         config.pop(key, None)
@@ -1456,7 +1472,10 @@ def save_ai_settings(settings: AiSettings) -> None:
     config[CONFIG_KEY_PI_AGENT_COMMAND] = settings.pi_agent_command.strip() or DEFAULT_PI_AGENT_COMMAND
     config[CONFIG_KEY_GREP_HIGHLIGHT_COLOR] = _coerce_color_value(settings.grep_highlight_color, DEFAULT_MATCH_COLOR)
     config[CONFIG_KEY_SEARCH_HIGHLIGHT_COLOR] = _coerce_color_value(settings.search_highlight_color, DEFAULT_SEARCH_HIGHLIGHT_COLOR)
-    _write_config(config)
+    config[CONFIG_KEY_TRANSCRIPT_VIEW] = _normalize_transcript_view(settings.transcript_view)
+    if fonts is not None:
+        _store_font_preferences(config, *fonts)
+    _write_config(config, strict=True)
 
 
 IMAGE_ICON_ON_CHOICES = (
@@ -1964,17 +1983,27 @@ button.focus-citation-range-active label {
   color: @accent_fg_color;
 }
 
-button.focus-minute-order-return-active,
-button.focus-minute-order-return-active:hover,
-button.focus-minute-order-return-active:active {
+button.focus-minute-order-open {
+  padding-left: 4px;
+  padding-right: 4px;
+  background-color: alpha(@window_fg_color, 0.08);
+}
+
+button.focus-minute-order-open:hover {
+  background-color: alpha(@window_fg_color, 0.13);
+}
+
+button.focus-minute-order-open:active {
+  background-color: alpha(@window_fg_color, 0.18);
+}
+
+button.focus-minute-order-return,
+button.focus-minute-order-return:hover,
+button.focus-minute-order-return:active {
   background-color: @accent_bg_color;
   color: @accent_fg_color;
   background-image: none;
   box-shadow: none;
-}
-
-button.focus-minute-order-return-active image {
-  color: @accent_fg_color;
 }
 
 button.focus-filter-chip,

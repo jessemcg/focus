@@ -176,24 +176,31 @@ def test_sidebar_unknown_categories_follow_known_ones():
 
 class MinuteHarness:
     _toggle_minute_order_view = Focus._toggle_minute_order_view
+    _read_exact_record_page = Focus._read_exact_record_page
 
     def __init__(self, tmp_path, image):
-        path = tmp_path / "0003.txt"
-        path.write_text("Minute order")
-        self.pages = [1, 3, 5]
-        self.page_to_path = {3: path}
-        self.page = 1
+        self.pages = [1, 3, 4, 5]
+        self.page_to_path = {page: tmp_path / f"{page:04d}.txt" for page in self.pages}
+        for page, path in self.page_to_path.items():
+            path.write_text(f"Text for file {page}")
+        self.current_index = 0
         self._show_image = image
-        self._minute_order_return_page = None
-        self._minute_order_return_boundary = None
+        self._minute_order_return = None
+        self._page_cache = {1: "Text as displayed"}
+        self._reading_snapshot = object()
+        self._grep_active = False
+        self._grep_search_thread = None
         self.events = []
         self.target = RecordBoundary("2026-01-01", 3, 4)
+        self.anchor = object()
 
-    def _viewing_return_minute_order(self):
-        return self._minute_order_return_page is not None
+    @property
+    def page(self):
+        return self.pages[self.current_index]
 
-    def _current_page_number(self):
-        return self.page
+    def _current_transcript_page_label(self):
+        # Deliberately distinct from the printed page and from the other volume.
+        return SimpleNamespace(file_page=self.page, citation_label="2RT 42")
 
     def _current_minute_order_boundary(self):
         return self.target
@@ -202,10 +209,20 @@ class MinuteHarness:
         self._show_image = enabled
         self.events.append(("image", enabled))
 
-    def _show_page_from_link(self, page):
-        assert not self._show_image  # prevents transient image load
-        self.page = int(page)
-        self.events.append(("page", self.page))
+    def _load_current(self, *, verified_text):
+        assert not self._show_image
+        self.events.append((self.page, verified_text))
+
+    def _capture_record_viewport(self, page, source):
+        assert (page, source) == (1, "Text as displayed")
+        return self.anchor
+
+    def _restore_record_viewport(self, page, anchor):
+        self.events.append(("restore", page, anchor))
+
+    def _refresh_minute_order_controls(self):
+        assert self._minute_order_return is None
+        self.events.append(("refresh",))
 
     def _transient_toast(self, text):
         self.events.append(("toast", text))
@@ -215,29 +232,44 @@ class MinuteHarness:
 def test_minute_text_and_return_after_browsing(tmp_path, image):
     app = MinuteHarness(tmp_path, image)
     app._toggle_minute_order_view()
-    assert app.events == [("image", False), ("page", 3)]
-    assert app._minute_order_return_page == 1
-    app.page = 5
-    app._show_image = True  # manually opening an image must not lose pending return
+    assert app.events == [("image", False), (3, "Text for file 3")]
+    point = app._minute_order_return
+    assert (point.file_page, point.citation_label, point.viewport) == (1, "2RT 42", app.anchor)
+    app.current_index = 3  # Beyond both pages of the order.
+    app._show_image = True
+    app.page_to_path[1].write_text("Current source")
     app._toggle_minute_order_view()
-    assert app.page == 1
-    assert not app._show_image
-    assert app._minute_order_return_page is None
+    assert app.events[-3:] == [("image", False), (1, "Current source"), ("restore", 1, app.anchor)]
+    assert app._minute_order_return is None
 
 
-@pytest.mark.parametrize("missing", ["map", "disk", "pages"])
+@pytest.mark.parametrize("missing", ["map", "disk", "pages", "not a file"])
 def test_missing_minute_does_not_change_state(tmp_path, missing):
     app = MinuteHarness(tmp_path, True)
     if missing == "map":
-        app.page_to_path.clear()
+        app.page_to_path.pop(3)
     elif missing == "disk":
         app.page_to_path[3].unlink()
+    elif missing == "not a file":
+        app.page_to_path[3].unlink()
+        app.page_to_path[3].mkdir()
     else:
         app.pages.remove(3)
     app._toggle_minute_order_view()
     assert app.page == 1 and app._show_image
-    assert app._minute_order_return_page is None
+    assert app._minute_order_return is None
     assert app.events == [("toast", "Minute-order text is unavailable.")]
+
+
+def test_missing_hearing_clears_return_without_guessing(tmp_path):
+    app = MinuteHarness(tmp_path, False)
+    app._toggle_minute_order_view()
+    app.page_to_path[1].unlink()
+    app._show_image = True
+    app.events.clear()
+    app._toggle_minute_order_view()
+    assert app.page == 3 and app._show_image
+    assert app.events == [("refresh",), ("toast", "Cannot return: the hearing page is no longer available.")]
 
 
 @pytest.mark.parametrize("dark", [False, True])

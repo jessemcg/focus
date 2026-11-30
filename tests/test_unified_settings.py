@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from focus.research_skills import SkillPreferences, read_preferences, save_preferences
 from unittest.mock import Mock, patch
+from focus import core
 from focus.ui import settings as ui
 from focus.ui.settings_navigation import descendants
 
@@ -42,25 +43,39 @@ class UnifiedSettingsTests(unittest.TestCase):
         w._set_color_control_value(w._grep_highlight_color_control, value, ui.DEFAULT_MATCH_COLOR)
         return w._read_color_control_value(w._grep_highlight_color_control, ui.DEFAULT_MATCH_COLOR)
 
-    def test_later_font_write_failure_retains_accepted_baseline(self):
+    def test_transcript_view_draft_failure_retry_and_discard(self):
         w = self.window()
+        row = w._transcript_view_row
+        self.assertEqual(row.get_title(), "Reporter’s transcript view")
+        self.assertEqual([row.get_model().get_string(i) for i in range(2)], ["Readable", "Original"])
+        self.assertEqual(row.get_selected(), 0)
         baseline = w._session.baseline
+        row.set_selected(1)
         w._ai_font_size_row.set_value(19)
-        draft_color = self.set_grep_color(w, "#ff0000")
-        self.app.update_font_sizes.side_effect = OSError("synthetic font write failure")
-        with patch.object(ui, "save_ai_settings") as save, \
-             patch.object(w, "_show_status_toast") as status:
-            w._navigation.save_buttons["home"].emit("clicked")
-        save.assert_called_once()
-        self.assertEqual(save.call_args.args[0].grep_highlight_color, draft_color)
-        self.assertEqual(
-            w._read_color_control_value(w._grep_highlight_color_control, ui.DEFAULT_MATCH_COLOR),
-            draft_color,
-        )
-        self.assertIn("Some settings may already have been written", status.call_args.args[0])
-        self.assertEqual(w._session.baseline, baseline)
-        self.assertTrue(w.get_visible())
         self.app.on_ai_settings_saved.assert_not_called()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.mkdir()
+            with patch.object(core, "CONFIG_FILE", path), patch.object(w, "_show_status_toast") as status:
+                w._navigation.save_buttons["home"].emit("clicked")
+                self.assertIn("Save failed: Focus settings:", status.call_args.args[0])
+                self.assertEqual(w._session.baseline, baseline)
+                self.assertEqual(row.get_selected(), 1)
+                self.app.update_font_sizes.assert_not_called()
+                self.app.on_ai_settings_saved.assert_not_called()
+                path.rmdir()
+                w._navigation.save_buttons["home"].emit("clicked")
+                self.assertEqual(core.load_ai_settings().transcript_view, "original")
+                self.assertEqual(core.load_font_preferences()[1], 19)
+                self.assertEqual(w._session.baseline, w._draft_snapshot())
+                self.assertTrue(w.get_visible())
+                row.set_selected(0)
+                self.assertTrue(w._on_settings_close_request())
+                w._session.dialog.response("discard")
+                self.assertEqual(core.load_ai_settings().transcript_view, "original")
+        self.app.on_ai_settings_saved.assert_called_once()
+        self.assertEqual(self.app.on_ai_settings_saved.call_args.args[0].transcript_view, "original")
+        self.assertFalse(self.app.update_font_sizes.call_args.kwargs["persist"])
 
     def test_refresh_error_and_unavailable_catalog_retain_unsaved_identity(self):
         w = self.window()

@@ -1,10 +1,16 @@
 # Reporter transcript reading view
 
-Focus defaults eligible reporter hearing/body pages to **Readable**. A single,
-flat **Readable ▾** / **Original ▾** selector shows the current mode with muted,
-regular-weight text; its compact menu offers both choices and marks the active one. The choice lasts only for the
-running session; it is not a setting. Original text and page images remain
-authoritative and available.
+Focus defaults eligible reporter hearing/body pages to **Readable**. To see
+unformatted source text, open **Settings → Display → Reporter’s transcript
+view**, select **Original**, and click **Save**. The change applies immediately
+without closing Settings, and the saved choice carries across cases and restarts.
+Closing Settings and discarding an unsaved draft leaves the reader unchanged.
+Original text and page images remain authoritative and available.
+
+Focus stores `transcript_view` (`readable` or `original`) in its existing settings.
+A missing or invalid value defaults to Readable without writing that default on
+read. The `app.transcript-view` action remains a session-only override; it does
+not change the saved choice or the Settings draft.
 
 ## Structural formatting, not rewriting
 
@@ -55,8 +61,8 @@ transcript-content scan is added at startup; the immutable eligible-page set is
 passed to viewer search workers.
 
 No participant hints, persistent reading copies, caches/databases, case artifacts,
-preferences, model calls, services or preparation changes are involved. Prepared
-bundles, source text, settings and research inputs are never rewritten.
+model calls, services or preparation changes are involved. Prepared bundles,
+source text and research inputs are never rewritten.
 
 ## Layout evidence and mappings
 
@@ -94,6 +100,23 @@ searched page. Per-scan layout reuse is transient, not a persistent record cache
   disappears, is rescanned, or the case changes. No stale map is reused for a
   different page or bundle.
 
+## Detour to a minute order
+
+On an RT hearing page with a matching date, **Minute order** appears beside the
+complete date. It opens the first physical page of the order in text view. The
+full-width **Back to hearing (citation)** button appears above the sidebar and
+reader. It stays put while you page through the order or browse elsewhere;
+Next, Previous and citations still act on the displayed page. **Ctrl+Shift+M**
+opens the matching order or returns to the hearing, just like the two buttons.
+Opening an order directly from the table of contents does not start a detour.
+
+The return goes to the original physical page, not a potentially repeated
+printed page number. If the hearing text is unchanged, Focus restores the visible
+source position, even if the transcript view changed in the meantime. If the
+text changed, Focus reopens the page without the saved offset. If the page is no
+longer available, Focus stays where it is and explains why. The return point is
+held only in memory and is cleared by inventory reload, case change or exit.
+
 ## Validation
 
 `tests/test_transcript_reading.py` and `tests/transcript_reading_fixtures.py` use
@@ -105,16 +128,21 @@ short-turn fixture is tested as flattened, physically prefixed and unnumbered
 physical text, including continuation lines that resemble captions.
 
 `tests/acceptance_transcript_reading.py` uses disposable HOME/XDG/config/bundles
-and actual GTK buffers/tags. It checks the flat dropdown's two menu targets,
-state/label synchronization, computed regular label weight, no-op/invalid choices, popup selection preservation,
-mode retention through unsupported pages, and unchanged fallback indications.
+and actual GTK buffers/tags. It covers the Display draft, save, discard, restart
+and session-only action, including no-op/invalid choices, selection and active
+grep preservation, mode retention through unsupported pages, and unchanged
+fallback indications. `tests/test_unified_settings.py` also exercises a real
+synthetic config write failure and retry.
 It also checks real bold weights and line spacing, selection-search/citation,
 cross-gutter and short-row mapped highlights/scrolling, Original round trips,
 ambiguous-number independence, images, fonts, narrow/wide
 layouts, RT/CT/table/summary/saved-answer transitions, source changes/missing
 pages, rescans, case transitions, and bounded presentation retention over 240
-visits. It makes no model calls. Existing answer-switching and neutral-method
-GTK acceptance workflows are also rerun.
+visits. It makes no model calls. `tests/acceptance_reader_controls.py` verifies
+the full-width minute-order return controls, focus, paging and citations, exact
+viewport restoration, direct TOC navigation, repeated printed page numbers,
+image mode, edited/missing sources, and return-point reset. Run it normally and
+with `ADW_DEBUG_HIGH_CONTRAST=1` for light, dark and high-contrast layout checks.
 
 On the local home desktop (2026-10-21), the disposable full suite passed **782
 tests plus 11 subtests**, with 16 skipped. All three GTK workflows passed with
