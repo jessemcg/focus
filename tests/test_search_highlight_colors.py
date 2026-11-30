@@ -42,8 +42,8 @@ def test_search_tags_refresh_in_place_and_keep_current_match_distinct():
 
 
 def test_chip_css_uses_system_accent_not_reader_preferences():
-    for selector in ('label.focus-search-chip', 'button.focus-citation-range-active:active',
-                     'button.focus-minute-order-return:active'):
+    for selector in ('label.focus-search-chip',
+                     'button.focus-citation-range-active,\nbutton.focus-minute-order-return'):
         rule = core.APP_CHROME_CSS.split(selector + ' {', 1)[1].split('}', 1)[0]
         assert 'background-color: @accent_bg_color;' in rule
         assert 'color: @accent_fg_color;' in rule

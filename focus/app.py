@@ -165,9 +165,6 @@ class Focus(Adw.Application):
         self.scroller: Gtk.ScrolledWindow | None = None
         self._text_mode_box: Gtk.Box | None = None
         self._text_scroll_overlay: Gtk.Overlay | None = None
-        self._right_scroll_zone: Gtk.Button | None = None
-        self._right_scroll_zone_scroll_controller: Gtk.EventControllerScroll | None = None
-        self._right_scroll_active = False
         self._image_preview_rail: Gtk.Box | None = None
         self._image_preview_button: Gtk.Button | None = None
         self._image_preview_picture: Gtk.Picture | None = None
@@ -720,64 +717,6 @@ class Focus(Adw.Application):
         self._text_scroll_overlay.set_vexpand(True)
         self._text_scroll_overlay.set_child(self.scroller)
 
-        self._right_scroll_zone = Gtk.Button()
-        self._right_scroll_zone.add_css_class("flat")
-        self._right_scroll_zone.add_css_class("focus-right-scroll-zone")
-        self._right_scroll_zone.set_halign(Gtk.Align.FILL)
-        self._right_scroll_zone.set_valign(Gtk.Align.FILL)
-        self._right_scroll_zone.set_hexpand(True)
-        self._right_scroll_zone.set_vexpand(True)
-        self._right_scroll_zone.set_margin_start(0)
-        self._right_scroll_zone.set_margin_top(RIGHT_SCROLL_ZONE_EDGE_MARGIN)
-        self._right_scroll_zone.set_margin_bottom(RIGHT_SCROLL_ZONE_EDGE_MARGIN)
-        self._right_scroll_zone.set_margin_end(0)
-        self._right_scroll_zone.set_can_target(True)
-        self._right_scroll_zone.set_focus_on_click(False)
-
-        right_scroll_hint = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        right_scroll_hint.add_css_class("focus-right-scroll-hint")
-        right_scroll_hint.set_halign(Gtk.Align.CENTER)
-        right_scroll_hint.set_valign(Gtk.Align.END)
-        right_scroll_hint.set_margin_bottom(12)
-
-        right_scroll_icon = Gtk.Image.new_from_icon_name(
-            self._choose_icon(
-                "input-mouse-symbolic",
-                "input-touchpad-symbolic",
-                "view-more-symbolic",
-            )
-        )
-        right_scroll_icon.add_css_class("focus-right-scroll-icon")
-        right_scroll_icon.set_valign(Gtk.Align.CENTER)
-        right_scroll_hint.append(right_scroll_icon)
-
-        right_scroll_label = Gtk.Label(
-            label="Scroll · Left-click next · Right-click back"
-        )
-        right_scroll_label.set_wrap(True)
-        right_scroll_label.set_max_width_chars(24)
-        right_scroll_label.set_justify(Gtk.Justification.CENTER)
-        right_scroll_label.add_css_class("focus-right-scroll-label")
-        right_scroll_label.set_valign(Gtk.Align.CENTER)
-        right_scroll_hint.append(right_scroll_label)
-        self._right_scroll_zone.set_child(right_scroll_hint)
-        self._right_scroll_zone.connect("clicked", self._on_right_scroll_zone_clicked)
-
-        # Only this navigation zone handles secondary clicks; leave the
-        # reader's selection/context-menu gestures and primary button alone.
-        right_click = Gtk.GestureClick.new()
-        right_click.set_button(Gdk.BUTTON_SECONDARY)
-        right_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        right_click.connect("pressed", self._on_right_scroll_zone_right_pressed)
-        self._right_scroll_zone.add_controller(right_click)
-
-        self._right_scroll_zone_scroll_controller = Gtk.EventControllerScroll.new(
-            Gtk.EventControllerScrollFlags.VERTICAL
-        )
-        self._right_scroll_zone_scroll_controller.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        self._right_scroll_zone_scroll_controller.connect("scroll", self._on_right_scroll_zone_scroll)
-        self._right_scroll_zone.add_controller(self._right_scroll_zone_scroll_controller)
-
         self._image_preview_picture = Gtk.Picture()
         self._image_preview_picture.add_css_class("focus-image-preview")
         self._image_preview_picture.set_hexpand(False)
@@ -806,8 +745,11 @@ class Focus(Adw.Application):
         self._image_preview_rail.set_halign(Gtk.Align.END)
         self._image_preview_rail.set_valign(Gtk.Align.FILL)
         self._image_preview_rail.set_size_request(IMAGE_PREVIEW_RAIL_WIDTH, -1)
+        upper_zone = self._build_right_scroll_zone()
+        self._image_preview_button.bind_property("visible", upper_zone, "visible", GObject.BindingFlags.SYNC_CREATE)
+        self._image_preview_rail.append(upper_zone)
         self._image_preview_rail.append(self._image_preview_button)
-        self._image_preview_rail.append(self._right_scroll_zone)
+        self._image_preview_rail.append(self._build_right_scroll_zone())
 
         self._text_mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._text_mode_box.add_css_class("focus-text-mode")
@@ -815,7 +757,6 @@ class Focus(Adw.Application):
         self._text_mode_box.set_vexpand(True)
         self._text_mode_box.append(self._text_scroll_overlay)
         self._text_mode_box.append(self._image_preview_rail)
-        GLib.idle_add(self._refresh_right_scroll_zone_geometry)
 
         self._image_picture = Gtk.Picture()
         self._image_picture.set_hexpand(False)
@@ -3738,41 +3679,39 @@ class Focus(Adw.Application):
         else:
             self.textview.set_cursor_from_name(None)
 
-    def _sync_right_scroll_zone_geometry(
-        self, width: int, height: int
-    ) -> tuple[float, float, float, float]:
-        right = max(0.0, float(width))
-        left = 0.0
-        top = 0.0
-        bottom = max(0.0, float(height))
+    def _build_right_scroll_zone(self) -> Gtk.Button:
+        zone = Gtk.Button(hexpand=True, vexpand=True, focus_on_click=False)
+        zone.add_css_class("flat")
+        zone.add_css_class("focus-right-scroll-zone")
 
-        if self._right_scroll_zone:
-            zone_width = IMAGE_PREVIEW_RAIL_WIDTH
-            if right > 0:
-                zone_width = min(zone_width, max(1, int(round(right))))
-            self._right_scroll_zone.set_size_request(zone_width, -1)
-            self._right_scroll_zone.set_margin_start(0)
-            self._right_scroll_zone.set_margin_top(RIGHT_SCROLL_ZONE_EDGE_MARGIN)
-            self._right_scroll_zone.set_margin_bottom(RIGHT_SCROLL_ZONE_EDGE_MARGIN)
-            self._right_scroll_zone.set_margin_end(0)
-        return left, right, top, bottom
+        hint = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=12)
+        hint.add_css_class("focus-right-scroll-hint")
+        icon = Gtk.Image.new_from_icon_name(self._choose_icon(
+            "input-mouse-symbolic", "input-touchpad-symbolic", "view-more-symbolic"
+        ))
+        icon.add_css_class("focus-right-scroll-icon")
+        hint.append(icon)
+        label = Gtk.Label(label="Scroll · Left-click next · Right-click back", wrap=True,
+                          max_width_chars=24, justify=Gtk.Justification.CENTER)
+        label.add_css_class("focus-right-scroll-label")
+        hint.append(label)
+        zone.set_child(hint)
+        zone.connect("clicked", self._on_right_scroll_zone_clicked)
 
-    def _refresh_right_scroll_zone_geometry(self) -> bool:
-        if self._image_preview_rail:
-            self._sync_right_scroll_zone_geometry(
-                self._image_preview_rail.get_width(),
-                self._image_preview_rail.get_height(),
-            )
-            return False
-        if not self.textview:
-            return False
-        self._sync_right_scroll_zone_geometry(self.textview.get_width(), self.textview.get_height())
-        return False
+        right_click = Gtk.GestureClick.new()
+        right_click.set_button(Gdk.BUTTON_SECONDARY)
+        right_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        right_click.connect("pressed", self._on_right_scroll_zone_right_pressed)
+        zone.add_controller(right_click)
+        scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
+        scroll.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        scroll.connect("scroll", self._on_right_scroll_zone_scroll)
+        zone.add_controller(scroll)
+        return zone
 
     def _on_textview_leave(self, _controller: Gtk.EventControllerMotion) -> None:
         if self.textview:
             self.textview.set_cursor_from_name(None)
-        self._set_right_scroll_active(False)
 
     def _on_textview_click(
         self,
@@ -6572,17 +6511,6 @@ class Focus(Adw.Application):
             self._page_jump_popover = None
         self._show_transcript_page_label(label)
         self._update_page_nav_buttons()
-
-    def _set_right_scroll_active(self, active: bool) -> None:
-        if self._right_scroll_active == active:
-            return
-        self._right_scroll_active = active
-        if not self._right_scroll_zone:
-            return
-        if active:
-            self._right_scroll_zone.add_css_class("hover")
-        else:
-            self._right_scroll_zone.remove_css_class("hover")
 
     def _on_right_scroll_zone_clicked(self, _button: Gtk.Button) -> None:
         self._go_next()

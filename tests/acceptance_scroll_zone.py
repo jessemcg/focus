@@ -54,11 +54,8 @@ for page, color in colors.items():
 application = module.Focus(input_override=bundle)
 
 
-def ready():
+def check_zone_navigation(zone):
     app = application
-    if app.win is None or app._right_scroll_zone is None:
-        return True
-    zone = app._right_scroll_zone
     controllers = zone.observe_controllers()
     secondary = [controllers.get_item(i) for i in range(controllers.get_n_items())
                  if isinstance(controllers.get_item(i), Gtk.GestureClick)
@@ -81,9 +78,44 @@ def ready():
         zone.emit("clicked")
     assert app.current_index == 3
     for _ in range(2):
-        app._on_right_scroll_zone_scroll(None, 0, -1)
+        wheel = next(c for c in controllers if isinstance(c, Gtk.EventControllerScroll))
+        assert wheel.emit("scroll", 0.0, -1.0)
     assert app.current_index == 1
-    print("PASS: scoped rail controller, hint, left/right/wheel and boundaries", flush=True)
+    app._go_first()
+
+
+def check_rail_layout():
+    rail = application._image_preview_rail
+    upper, lower = rail.get_first_child(), rail.get_last_child()
+    preview = application._image_preview_button
+    assert upper.get_next_sibling() is preview and preview.get_next_sibling() is lower
+    assert upper.get_height() > 0 and abs(upper.get_height() - lower.get_height()) <= 1
+    for zone in (upper, lower):
+        hint = zone.get_child()
+        ok, bounds = hint.compute_bounds(zone)
+        assert ok and abs(zone.get_height() - bounds.get_y() - bounds.get_height() - 12) <= 1
+    ok, rect = preview.compute_bounds(rail)
+    assert ok and abs(2 * rect.get_y() + rect.get_height() - rail.get_height()) <= 1
+    return upper, lower
+
+
+def ready():
+    app = application
+    upper, lower = check_rail_layout()
+    for zone in (upper, lower):
+        check_zone_navigation(zone)
+    old_height = upper.get_height()
+    app.win.set_default_size(app.win.get_width(), app.win.get_height() + 100)
+    GLib.timeout_add(300, checked_ready, lambda: after_resize(old_height))
+    return False
+
+
+def after_resize(old_height):
+    app = application
+    upper, lower = check_rail_layout()
+    assert upper.get_height() != old_height
+    lower.emit("clicked")
+    print("PASS: centered thumbnail at two heights; both hints and navigation zones", flush=True)
     assert app._image_preview_button.get_visible()
     app._image_preview_button.emit("clicked")
     GLib.timeout_add(250, checked_ready, check_image_navigation)
@@ -135,6 +167,8 @@ def check_image_navigation():
     assert app.current_index == 2
     assert not app._show_image and app._content_stack.get_visible_child_name() == "text"
     assert picture.get_paintable() is None
+    assert not app._image_preview_rail.get_first_child().get_visible()
+    assert app._image_preview_rail.get_last_child().get_visible()
     buffer = app.textview.get_buffer()
     assert buffer.get_text(*buffer.get_bounds(), False).startswith("SYNTHETIC PAGE 3")
 

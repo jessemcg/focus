@@ -535,7 +535,6 @@ MONTH_NAME_TO_NUMBER = {
     "december": 12,
     "dec": 12,
 }
-RIGHT_SCROLL_ZONE_EDGE_MARGIN = 18
 IMAGE_PREVIEW_RAIL_WIDTH = 212
 IMAGE_PREVIEW_THUMB_WIDTH = IMAGE_PREVIEW_RAIL_WIDTH
 AI_VIEW_AGENT_QA = "agent-qa"
@@ -1799,7 +1798,6 @@ button.focus-right-scroll-zone {
 }
 
 button.focus-right-scroll-zone:hover,
-button.focus-right-scroll-zone.hover,
 button.focus-right-scroll-zone:active {
   background-color: transparent;
   background-image: none;
@@ -1825,16 +1823,13 @@ button.focus-right-scroll-zone label.focus-right-scroll-label {
 }
 
 button.focus-right-scroll-zone:hover box.focus-right-scroll-hint,
-button.focus-right-scroll-zone.hover box.focus-right-scroll-hint,
 button.focus-right-scroll-zone:active box.focus-right-scroll-hint {
   background-color: alpha(@window_fg_color, 0.08);
 }
 
 button.focus-right-scroll-zone:hover label.focus-right-scroll-label,
-button.focus-right-scroll-zone.hover label.focus-right-scroll-label,
 button.focus-right-scroll-zone:active label.focus-right-scroll-label,
 button.focus-right-scroll-zone:hover image.focus-right-scroll-icon,
-button.focus-right-scroll-zone.hover image.focus-right-scroll-icon,
 button.focus-right-scroll-zone:active image.focus-right-scroll-icon {
   color: alpha(@window_fg_color, 0.70);
 }
@@ -1965,17 +1960,11 @@ menubutton.focus-ai-view-active > button image {
   color: @window_fg_color;
 }
 
-button.focus-citation-range-active,
-button.focus-citation-range-active:hover,
-button.focus-citation-range-active:active {
+button.focus-citation-range-active {
   min-height: 0;
   border-radius: 10px;
   padding-top: 4px;
   padding-bottom: 4px;
-  background-color: @accent_bg_color;
-  color: @accent_fg_color;
-  background-image: none;
-  box-shadow: none;
 }
 
 button.focus-citation-range-active image,
@@ -1997,13 +1986,22 @@ button.focus-minute-order-open:active {
   background-color: alpha(@window_fg_color, 0.18);
 }
 
-button.focus-minute-order-return,
-button.focus-minute-order-return:hover,
-button.focus-minute-order-return:active {
+button.focus-citation-range-active,
+button.focus-minute-order-return {
   background-color: @accent_bg_color;
   color: @accent_fg_color;
   background-image: none;
   box-shadow: none;
+}
+
+button.focus-citation-range-active:hover:not(:disabled),
+button.focus-minute-order-return:hover {
+  background-color: mix(@accent_bg_color, @accent_fg_color, 0.08);
+}
+
+button.focus-citation-range-active:active:not(:disabled),
+button.focus-minute-order-return:active {
+  background-color: mix(@accent_bg_color, @accent_fg_color, 0.16);
 }
 
 button.focus-filter-chip,
