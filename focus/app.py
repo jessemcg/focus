@@ -745,11 +745,8 @@ class Focus(Adw.Application):
         self._image_preview_rail.set_halign(Gtk.Align.END)
         self._image_preview_rail.set_valign(Gtk.Align.FILL)
         self._image_preview_rail.set_size_request(IMAGE_PREVIEW_RAIL_WIDTH, -1)
-        upper_zone = self._build_right_scroll_zone()
-        self._image_preview_button.bind_property("visible", upper_zone, "visible", GObject.BindingFlags.SYNC_CREATE)
-        self._image_preview_rail.append(upper_zone)
-        self._image_preview_rail.append(self._image_preview_button)
         self._image_preview_rail.append(self._build_right_scroll_zone())
+        self._image_preview_rail.append(self._image_preview_button)
 
         self._text_mode_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         self._text_mode_box.add_css_class("focus-text-mode")

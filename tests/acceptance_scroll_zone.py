@@ -86,25 +86,21 @@ def check_zone_navigation(zone):
 
 def check_rail_layout():
     rail = application._image_preview_rail
-    upper, lower = rail.get_first_child(), rail.get_last_child()
+    zone = rail.get_first_child()
     preview = application._image_preview_button
-    assert upper.get_next_sibling() is preview and preview.get_next_sibling() is lower
-    assert upper.get_height() > 0 and abs(upper.get_height() - lower.get_height()) <= 1
-    for zone in (upper, lower):
-        hint = zone.get_child()
-        ok, bounds = hint.compute_bounds(zone)
-        assert ok and abs(zone.get_height() - bounds.get_y() - bounds.get_height() - 12) <= 1
+    assert zone.get_next_sibling() is preview and preview is rail.get_last_child()
+    ok, bounds = zone.get_child().compute_bounds(zone)
+    assert ok and abs(zone.get_height() - bounds.get_y() - bounds.get_height() - 12) <= 1
     ok, rect = preview.compute_bounds(rail)
-    assert ok and abs(2 * rect.get_y() + rect.get_height() - rail.get_height()) <= 1
-    return upper, lower
+    assert ok and abs(rect.get_y() + rect.get_height() - rail.get_height()) <= 1
+    return zone
 
 
 def ready():
     app = application
-    upper, lower = check_rail_layout()
-    for zone in (upper, lower):
-        check_zone_navigation(zone)
-    old_height = upper.get_height()
+    zone = check_rail_layout()
+    check_zone_navigation(zone)
+    old_height = zone.get_height()
     app.win.set_default_size(app.win.get_width(), app.win.get_height() + 100)
     GLib.timeout_add(300, checked_ready, lambda: after_resize(old_height))
     return False
@@ -112,10 +108,10 @@ def ready():
 
 def after_resize(old_height):
     app = application
-    upper, lower = check_rail_layout()
-    assert upper.get_height() != old_height
-    lower.emit("clicked")
-    print("PASS: centered thumbnail at two heights; both hints and navigation zones", flush=True)
+    zone = check_rail_layout()
+    assert zone.get_height() != old_height
+    zone.emit("clicked")
+    print("PASS: bottom thumbnail and bottom-aligned navigation hint at two heights", flush=True)
     assert app._image_preview_button.get_visible()
     app._image_preview_button.emit("clicked")
     GLib.timeout_add(250, checked_ready, check_image_navigation)
@@ -167,8 +163,8 @@ def check_image_navigation():
     assert app.current_index == 2
     assert not app._show_image and app._content_stack.get_visible_child_name() == "text"
     assert picture.get_paintable() is None
-    assert not app._image_preview_rail.get_first_child().get_visible()
-    assert app._image_preview_rail.get_last_child().get_visible()
+    assert app._image_preview_rail.get_first_child().get_visible()
+    assert not app._image_preview_button.get_visible()
     buffer = app.textview.get_buffer()
     assert buffer.get_text(*buffer.get_bounds(), False).startswith("SYNTHETIC PAGE 3")
 
