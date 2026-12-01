@@ -2,8 +2,8 @@
 
 Run with disposable Focus project-env Python. Pass --check to exit after the
 assertions; otherwise the preview stays open for five minutes. On the right
-rail, left advances, right reverses, middle does nothing, and wheel navigates.
-Right clicks in the transcript must not navigate. Check the hint wraps in the rail.
+rail, click either arrow to navigate or use the wheel. Right clicks in the rail
+or transcript must not navigate.
 Open the thumbnail and try left/right near image edges before and after resizing.
 Middle-click, wheel and blank margins must not page; Back to text still works.
 """
@@ -57,26 +57,20 @@ application = module.Focus(input_override=bundle)
 def check_zone_navigation(zone):
     app = application
     controllers = zone.observe_controllers()
-    secondary = [controllers.get_item(i) for i in range(controllers.get_n_items())
-                 if isinstance(controllers.get_item(i), Gtk.GestureClick)
-                 and controllers.get_item(i).get_button() == Gdk.BUTTON_SECONDARY]
-    assert len(secondary) == 1
-    assert secondary[0].get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
-    assert secondary[0].get_widget() is zone
-    label = zone.get_child().get_last_child()
-    assert label.get_text() == "Scroll · Left-click next · Right-click back"
-    assert label.get_wrap()
+    back, forward = zone.get_first_child(), zone.get_last_child()
+    for widget in (zone, back, forward):
+        assert not any(isinstance(c, Gtk.GestureClick) and c.get_button() == Gdk.BUTTON_SECONDARY
+                       for c in widget.observe_controllers())
+    assert not back.get_sensitive() and forward.get_sensitive()
     # Exercise real navigation, including first/last-page clamping.
     assert app.current_index == 0
-    app._on_right_scroll_zone_right_pressed(secondary[0], 1, 10, 10)
+    forward.emit("clicked")
+    assert app.current_index == 1 and back.get_sensitive()
+    back.emit("clicked")
     assert app.current_index == 0
-    zone.emit("clicked")
-    assert app.current_index == 1
-    app._on_right_scroll_zone_right_pressed(secondary[0], 1, 10, 10)
-    assert app.current_index == 0
-    for _ in range(5):
-        zone.emit("clicked")
-    assert app.current_index == 3
+    for _ in range(3):
+        forward.emit("clicked")
+    assert app.current_index == 3 and not forward.get_sensitive() and back.get_sensitive()
     for _ in range(2):
         wheel = next(c for c in controllers if isinstance(c, Gtk.EventControllerScroll))
         assert wheel.emit("scroll", 0.0, -1.0)
@@ -89,8 +83,13 @@ def check_rail_layout():
     zone = rail.get_first_child()
     preview = application._image_preview_button
     assert zone.get_next_sibling() is preview and preview is rail.get_last_child()
-    ok, bounds = zone.get_child().compute_bounds(zone)
-    assert ok and abs(zone.get_height() - bounds.get_y() - bounds.get_height() - 12) <= 1
+    for i, (button, icon) in enumerate(((zone.get_first_child(), "go-previous-symbolic"),
+                                          (zone.get_last_child(), "go-next-symbolic"))):
+        assert button.get_icon_name() == icon
+        ok, bounds = button.compute_bounds(zone)
+        assert ok and abs(bounds.get_width() - zone.get_width() / 2) <= 1
+        assert abs(bounds.get_x() - i * zone.get_width() / 2) <= 1
+        assert bounds.get_height() == zone.get_height()
     ok, rect = preview.compute_bounds(rail)
     assert ok and abs(rect.get_y() + rect.get_height() - rail.get_height()) <= 1
     return zone
@@ -110,8 +109,8 @@ def after_resize(old_height):
     app = application
     zone = check_rail_layout()
     assert zone.get_height() != old_height
-    zone.emit("clicked")
-    print("PASS: bottom thumbnail and bottom-aligned navigation hint at two heights", flush=True)
+    zone.get_last_child().emit("clicked")
+    print("PASS: equal full-height arrow targets above the thumbnail at two heights", flush=True)
     assert app._image_preview_button.get_visible()
     app._image_preview_button.emit("clicked")
     GLib.timeout_add(250, checked_ready, check_image_navigation)

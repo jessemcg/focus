@@ -3676,30 +3676,18 @@ class Focus(Adw.Application):
         else:
             self.textview.set_cursor_from_name(None)
 
-    def _build_right_scroll_zone(self) -> Gtk.Button:
-        zone = Gtk.Button(hexpand=True, vexpand=True, focus_on_click=False)
-        zone.add_css_class("flat")
-        zone.add_css_class("focus-right-scroll-zone")
+    def _build_right_scroll_zone(self) -> Gtk.Box:
+        zone = Gtk.Box(homogeneous=True, hexpand=True, vexpand=True)
+        self._page_back_one_button = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Previous page")
+        self._page_forward_one_button = Gtk.Button(icon_name="go-next-symbolic", tooltip_text="Next page")
+        for button, navigate in ((self._page_back_one_button, self._on_page_back_one_clicked),
+                                 (self._page_forward_one_button, self._on_page_forward_one_clicked)):
+            button.add_css_class("flat")
+            button.add_css_class("focus-right-scroll-zone")
+            button.set_focus_on_click(False)
+            button.connect("clicked", navigate)
+            zone.append(button)
 
-        hint = Gtk.Box(spacing=6, halign=Gtk.Align.CENTER, valign=Gtk.Align.END, margin_bottom=12)
-        hint.add_css_class("focus-right-scroll-hint")
-        icon = Gtk.Image.new_from_icon_name(self._choose_icon(
-            "input-mouse-symbolic", "input-touchpad-symbolic", "view-more-symbolic"
-        ))
-        icon.add_css_class("focus-right-scroll-icon")
-        hint.append(icon)
-        label = Gtk.Label(label="Scroll · Left-click next · Right-click back", wrap=True,
-                          max_width_chars=24, justify=Gtk.Justification.CENTER)
-        label.add_css_class("focus-right-scroll-label")
-        hint.append(label)
-        zone.set_child(hint)
-        zone.connect("clicked", self._on_right_scroll_zone_clicked)
-
-        right_click = Gtk.GestureClick.new()
-        right_click.set_button(Gdk.BUTTON_SECONDARY)
-        right_click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-        right_click.connect("pressed", self._on_right_scroll_zone_right_pressed)
-        zone.add_controller(right_click)
         scroll = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
         scroll.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         scroll.connect("scroll", self._on_right_scroll_zone_scroll)
@@ -4883,9 +4871,9 @@ class Focus(Adw.Application):
     def _update_page_nav_buttons(self) -> None:
         enabled = bool(self.pages)
         if self._page_back_one_button:
-            self._page_back_one_button.set_sensitive(enabled)
+            self._page_back_one_button.set_sensitive(enabled and self.current_index > 0)
         if self._page_forward_one_button:
-            self._page_forward_one_button.set_sensitive(enabled)
+            self._page_forward_one_button.set_sensitive(enabled and self.current_index < len(self.pages) - 1)
         if self._page_number_entry:
             self._page_number_entry.set_sensitive(bool(self.pages))
         self._refresh_minute_order_controls()
@@ -6508,15 +6496,6 @@ class Focus(Adw.Application):
             self._page_jump_popover = None
         self._show_transcript_page_label(label)
         self._update_page_nav_buttons()
-
-    def _on_right_scroll_zone_clicked(self, _button: Gtk.Button) -> None:
-        self._go_next()
-
-    def _on_right_scroll_zone_right_pressed(
-        self, gesture: Gtk.GestureClick, _n_press: int, _x: float, _y: float
-    ) -> None:
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
-        self._go_prev()
 
     def _on_right_scroll_zone_scroll(
         self, _ctrl: Gtk.EventControllerScroll, _dx: float, dy: float

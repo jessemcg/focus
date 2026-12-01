@@ -1795,43 +1795,22 @@ button.focus-right-scroll-zone {
   background-color: transparent;
   background-image: none;
   box-shadow: none;
+  color: alpha(@window_fg_color, 0.48);
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-button.focus-right-scroll-zone:hover,
-button.focus-right-scroll-zone:active {
-  background-color: transparent;
-  background-image: none;
-  box-shadow: none;
+button.focus-right-scroll-zone:hover:not(:disabled),
+button.focus-right-scroll-zone:focus-visible:not(:disabled) {
+  color: @window_fg_color;
+  background-color: alpha(@window_fg_color, 0.07);
 }
 
-button.focus-right-scroll-zone box.focus-right-scroll-hint {
-  border-radius: 999px;
-  padding: 5px 10px;
-  background-color: alpha(@window_fg_color, 0.00);
-  transition: background-color 120ms ease;
+button.focus-right-scroll-zone:active:not(:disabled) {
+  background-color: alpha(@window_fg_color, 0.12);
 }
 
-button.focus-right-scroll-zone label.focus-right-scroll-label,
-button.focus-right-scroll-zone image.focus-right-scroll-icon {
-  color: alpha(@window_fg_color, 0.00);
-  transition: color 120ms ease;
-}
-
-button.focus-right-scroll-zone label.focus-right-scroll-label {
-  font-size: 11px;
-  font-weight: normal;
-}
-
-button.focus-right-scroll-zone:hover box.focus-right-scroll-hint,
-button.focus-right-scroll-zone:active box.focus-right-scroll-hint {
-  background-color: alpha(@window_fg_color, 0.08);
-}
-
-button.focus-right-scroll-zone:hover label.focus-right-scroll-label,
-button.focus-right-scroll-zone:active label.focus-right-scroll-label,
-button.focus-right-scroll-zone:hover image.focus-right-scroll-icon,
-button.focus-right-scroll-zone:active image.focus-right-scroll-icon {
-  color: alpha(@window_fg_color, 0.70);
+button.focus-right-scroll-zone:disabled {
+  color: alpha(@window_fg_color, 0.22);
 }
 
 .ai-output-frame {
