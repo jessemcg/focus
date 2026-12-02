@@ -73,8 +73,9 @@ Basic browsing needs a `text_pages/` folder; source-linked AI answers also need
 `artifacts/source_map.json`. Summaries and page images appear when included.
 When available, select **Case Overview** in **Case Tools** to read it alongside the record.
 
-Click the left half (←) of the right-hand navigation area to go back a page, or the
-right half (→) to go forward. You can also scroll over either half to turn pages. When a page has an image, its thumbnail sits below the arrows.
+Hover in the right-hand navigation area to see the hint at its bottom. Scroll to
+navigate, left-click for next, or right-click for back. When a page has an image,
+its thumbnail sits below the navigation area.
 On an enlarged page image, left-click the image to go forward or right-click it to go back.
 
 The **Answer / Session** controls lead directly into the answer or session view,
