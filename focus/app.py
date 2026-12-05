@@ -6229,6 +6229,20 @@ class Focus(Adw.Application):
             self._ai_settings_window = None
         return False
 
+    def app_update_blocked(self) -> str | None:
+        if self._agent_terminal_active or self._agent_terminal_pid is not None or self._skill_launch_token is not None:
+            return "Finish the Agent session before restarting."
+        if self._skill_would_discard_answer() or self._agent_followup_draft or any(
+            entry is not None and entry.get_text() for entry in (self._agent_question_entry, self._agent_followup_entry)
+        ):
+            return "Save your answer and finish any question or follow-up draft before restarting."
+        if (self._answer_pdf_request or self._answer_pdf_deletions or self._save_answer_in_flight
+                or self._grep_search_thread):
+            return "Finish the current search, export, or saved-answer work before restarting."
+        if any(window not in (self.win, self._ai_settings_window) and window.get_visible() for window in self.get_windows()):
+            return "Close other Focus windows before restarting."
+        return None
+
     def _on_main_window_close_request(self, _window: Adw.ApplicationWindow) -> bool:
         if close_settings_before_parent(self):
             return True

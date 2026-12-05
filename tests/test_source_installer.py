@@ -257,6 +257,7 @@ def test_active_focus_blocks_uninstall(sandbox, monkeypatch):
 
 def test_no_provision_on_run(sandbox, monkeypatch):
     paths, data = sandbox
+    data["phase"] = "complete"
     m.atomic_json(paths["state"] / "receipt.json", data)
     paths["source"].mkdir(); binary = paths["environment"] / "bin/focus"
     binary.parent.mkdir(parents=True); binary.write_text("entry")

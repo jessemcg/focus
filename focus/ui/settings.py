@@ -4,6 +4,7 @@ import threading
 
 from .settings_navigation import SettingsNavigation, SettingsSession
 
+from focus.app_update import add_update_row, settings_draft
 from focus.core import *  # noqa: F401,F403
 from focus.research_skills import SkillPreferences, read_preferences, save_preferences
 from focus.pi_runtime import (
@@ -207,6 +208,7 @@ class AiSettingsWindow(Adw.ApplicationWindow):
 
         agent_row = self._build_agent_settings_page()
         appearance_group.add(agent_row)
+        self._app_update = add_update_row(self, appearance_group.add, lambda: self.app.win, self._update_blocked)
 
         scrolled = Gtk.ScrolledWindow()
         scrolled.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -482,6 +484,11 @@ class AiSettingsWindow(Adw.ApplicationWindow):
             effort = self._skill_effort_options[selected]
             if effort != draft.effort:
                 self._skill_draft = SkillPreferences(draft.folder, draft.model_key, effort)
+
+    def _update_blocked(self):
+        if settings_draft(self) or self._skill_chooser is not None:
+            return "Save or discard Settings changes and close any chooser before restarting."
+        return self.app.app_update_blocked()
 
     def _on_settings_close_request(self, *_args: object) -> bool:
         if hasattr(self, "_session") and self._session.close_request():

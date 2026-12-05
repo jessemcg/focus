@@ -4,6 +4,16 @@ set -euo pipefail
 umask 077
 if (( EUID == 0 )); then printf '[FAIL] Run as the desktop user, not root.\n' >&2; exit 1; fi
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+for arg in "$@"; do
+  case "$arg" in --update|--resume-update)
+    [ -x /usr/bin/python3 ] || { printf '[FAIL] System Python is required for updates.\n'; exit 1; }
+    if [ -f "$root/scripts/focus_maintenance.py" ]; then
+      exec /usr/bin/python3 -I "$root/scripts/focus_maintenance.py" install "$@"
+    fi
+    printf '[FAIL] Run the README bootstrap with %s, or use the complete source checkout.\n' "$arg"
+    exit 1
+  ;; esac
+done
 dry_run=0
 for arg in "$@"; do
   [[ "$arg" != --dry-run && "$arg" != --help && "$arg" != -h ]] || dry_run=1

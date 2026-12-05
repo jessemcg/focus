@@ -4,6 +4,22 @@ set -eu
 umask 077
 ref='main'
 [ "$(id -u)" != 0 ] || { printf '[FAIL] Run as the desktop user.\n'; exit 1; }
+# Updating an existing installation never enters the package setup route.
+for arg in "$@"; do
+  case "$arg" in --update|--resume-update)
+    [ -x /usr/bin/python3 ] || { printf '[FAIL] System Python is required for updates.\n'; exit 1; }
+    temp=$(mktemp -d -t focus-update.XXXXXXXX) || exit 1
+    trap 'rm -rf -- "$temp"' EXIT HUP INT TERM
+    url='https://raw.githubusercontent.com/jessemcg/focus/main/scripts/focus_maintenance.py'
+    if command -v curl >/dev/null 2>&1; then
+      curl -fsS --proto '=https' --tlsv1.2 --max-time 45 "$url" -o "$temp/engine.py"
+    elif command -v wget >/dev/null 2>&1; then
+      wget --https-only --timeout=45 --tries=1 -O "$temp/engine.py" "$url"
+    else printf '[FAIL] curl or wget is required for updates.\n'; exit 1; fi
+    /usr/bin/python3 -I "$temp/engine.py" install "$@"
+    exit $?
+  ;; esac
+done
 [ ! -e /run/ostree-booted ] && [ ! -d /sysroot/ostree ] || { printf '[FAIL] Immutable desktop unsupported.\n'; exit 1; }
 . /etc/os-release
 family=''

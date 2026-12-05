@@ -43,6 +43,14 @@ class UnifiedSettingsTests(unittest.TestCase):
         w._set_color_control_value(w._grep_highlight_color_control, value, ui.DEFAULT_MATCH_COLOR)
         return w._read_color_control_value(w._grep_highlight_color_control, ui.DEFAULT_MATCH_COLOR)
 
+    def test_development_update_row_follows_agent_and_is_disabled(self):
+        w = self.window()
+        row = w._app_update.row
+        self.assertEqual(row.get_title(), "App updates")
+        self.assertEqual(row.get_prev_sibling().get_title(), "Agent")
+        self.assertFalse(w._app_update.button.get_sensitive())
+        self.assertIn("GitHub installer", row.get_subtitle())
+
     def test_transcript_view_draft_failure_retry_and_discard(self):
         w = self.window()
         row = w._transcript_view_row
