@@ -1,4 +1,4 @@
-"""Install/fail/resume/repair/remove in a disposable Git source and HOME.
+"""Install/fail/repair/remove in a disposable Git source and HOME.
 
 Only git and desktop-file-validate execute natively; package/auth/uv are fixtures.
 """
@@ -57,7 +57,7 @@ def lifecycle(sandbox, monkeypatch, tmp_path):
         data["dependency_fingerprint"] = m.fingerprint(paths["source"]); save()
     monkeypatch.setattr(m, "synchronize", sync)
     args = argparse.Namespace(source_dir=str(paths["source"]), payload_root=str(ROOT), dry_run=False,
-                              resume=False, repair=False, login=False, provider="synthetic", model="fixture",
+                              repair=False, login=False, provider="synthetic", model="fixture",
                               thinking="off", approve_verification=True)
     return paths, args, calls, failing
 
@@ -66,6 +66,8 @@ def test_default_installs_latest_main_and_repair_preserves_checkout(lifecycle, m
     paths, args, calls, _ = lifecycle
     monkeypatch.delenv("FOCUS_INSTALL_REF")
     repo = Path(m.REPOSITORY)
+    assert m.install(args) == 0
+    assert m.uninstall(m.parser().parse_args(['uninstall', '--purge'])) == 0
     (repo / "latest.txt").write_text("new main code")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=Synthetic", "-c",
@@ -97,6 +99,9 @@ def test_complete_repair_and_normal_uninstall(lifecycle):
     assert changed.read_text() == "synthetic editable source"
     assert not any(any(arg in {"reset", "clean", "stash"} for arg in call) for call in calls)
     assert m.uninstall(argparse.Namespace(dry_run=False, purge=False, cleanup_packages=False, cleanup_pi=False)) == 0
+    args.repair = False
+    with pytest.raises(m.MaintenanceError, match='uninstall --purge'):
+        m.install(args)
     assert changed.exists() and paths["config"].exists()
     assert not paths["desktop"].exists() and not paths["environment"].exists()
 
@@ -170,7 +175,7 @@ def test_old_incomplete_pi_receipt_can_finish_without_pi(lifecycle, capsys):
     receipt = m.private_json(paths["state"] / "receipt.json")
     receipt["phase"] = "pi"
     m.atomic_json(paths["state"] / "receipt.json", receipt)
-    args.resume = True
+    args.repair = True
     assert m.install(args) == 0
     assert m.private_json(paths["state"] / "receipt.json")["phase"] == "complete"
     assert "Pi skipped" in capsys.readouterr().out

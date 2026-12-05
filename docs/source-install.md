@@ -9,7 +9,7 @@ Copy the command from the [README Install section](../README.md#install).
 This does not establish complete clean-machine Ubuntu/Fedora certification;
 see [validation](source-install-validation.md).
 
-Existing receipt-owned checkouts support `--resume`/`--repair` without replacing
+Existing receipt-owned checkouts support `--repair` without replacing
 local source. Installing latest code does not mean silently updating existing installs.
 
 ## What is installed
@@ -55,7 +55,7 @@ Do not work around a collision by deleting private configuration.
 
 Use a published checkout as the installer payload, with a **new, nonexistent**
 source destination. An existing unowned checkout is not silently adopted; choose
-another destination. `--resume`/`--repair` apply only to a receipt-owned install.
+another destination. `--repair` applies only to a receipt-owned install.
 
 ```sh
 ./install.sh --dry-run
@@ -130,7 +130,7 @@ There is no separate-window handoff or return protocol in this installation flow
 The Pi script is downloaded completely before execution; no `sudo npm install`
 is used. An existing Pi is retained, not reinstalled. Missing terminal input,
 skipping, cancellation or Pi failure cannot undo Focus's completed installation,
-change its receipt to incomplete, or require a Focus resume.
+change its receipt to incomplete, or require reinstalling Focus.
 
 To enable AI features afterward:
 
@@ -166,7 +166,7 @@ curl -fsSL https://raw.githubusercontent.com/jessemcg/focus/main/scripts/install
 This verifies the original receipt and uses its checkout location, including
 custom source directories and XDG roots. Use the same account and XDG paths as
 at installation. It does not run normal install, sudo, Pi setup, or browser
-setup. `--resume` and `--repair` do not update source.
+setup. `--repair` does not update source.
 
 The installer accepts only clean fast-forwards on its own branch following
 public `main`. Pins, forks, local commits, staged/unstaged edits, ordinary
@@ -197,10 +197,9 @@ state. It is not a rollback. If it reports unexpected edits, leave the files
 in place and inspect them before continuing. Ordinary launch, repair, and
 uninstall do not clear a pending update. Once resumed, reopen the app normally.
 
-## Resume, repair and diagnostics
+## Repair and diagnostics
 
 ```sh
-./install.sh --source-dir "$HOME/Focus" --resume
 ./install.sh --source-dir "$HOME/Focus" --repair
 focus doctor
 focus doctor --json
@@ -215,7 +214,7 @@ tool versions, ownership hashes, created resources and package deltas, not case
 content or credentials. An installed maintenance copy and uninstall command are
 available even before native/source stages finish. A concurrent operation is
 locked out. Use the receipt/installed maintenance path printed on failure if source
-has not downloaded yet; rerun the original installer with `--resume`.
+has not downloaded yet. Follow [Removal](#removal), then install again.
 
 `doctor` is read-only, offline except that user-supplied credential commands inside
 Pi's own configuration can run. It never sends a model prompt or refreshes OAuth
@@ -274,6 +273,14 @@ Git source. See the README's separate maintained-runtime instructions for Jesse'
 sibling UvEnvironments workflow; that repository is not a public dependency.
 
 ## Removal
+
+For a fresh reinstall, use `focus-uninstall --purge` as in the README and complete its confirmations. If an earlier uninstall already removed that command, finish with the retained engine:
+
+```sh
+/usr/bin/python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/focus/installer/focus_maintenance.py" uninstall --purge
+```
+
+Then rerun the ordinary install command.
 
 Close Focus and its embedded sessions yourself; the uninstaller never kills them.
 Always preview:

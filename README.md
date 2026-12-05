@@ -38,24 +38,17 @@ and use `/login` to enter an API key or sign in. Then select an available model 
 
 In **Settings → App updates**, choose **Update** to check GitHub without closing the app. If a compatible update is available, choose **Update and restart** after finishing your work. For older installations and interrupted updates, see [source installation](docs/source-install.md#update-the-public-installation).
 
-## Resume or uninstall
-
-### Resume installation
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/jessemcg/focus/main/scripts/install-bootstrap.sh | bash -s -- --resume
-```
+## Uninstall
 
 ### Uninstall Focus
 
 Close Focus, then run:
 
 ```bash
-"$HOME/.local/bin/focus-uninstall"
+"$HOME/.local/bin/focus-uninstall" --purge
 ```
 
-This keeps your source checkout, settings, case documents and Pi installation.
-See [removal options](docs/source-install.md#removal) for optional cleanup.
+Review the checkout changes and confirm the paths to remove the installer-owned source, settings and receipt. Pi, shared packages and external case documents stay. Then use **Install** to fetch the current `main`. If you already ran the old uninstall command, see [removal](docs/source-install.md#removal).
 
 ### Uninstall Pi
 
