@@ -67,7 +67,11 @@ def test_default_installs_latest_main_and_repair_preserves_checkout(lifecycle, m
     monkeypatch.delenv("FOCUS_INSTALL_REF")
     repo = Path(m.REPOSITORY)
     assert m.install(args) == 0
-    assert m.uninstall(m.parser().parse_args(['uninstall', '--purge'])) == 0
+    with monkeypatch.context() as removal:
+        approvals = []
+        removal.setattr(m, 'approve', lambda message, exact='yes': approvals.append(exact))
+        assert m.uninstall(m.parser().parse_args(['uninstall', '--purge'])) == 0
+        assert approvals == ['']  # one Enter, no path prompts
     (repo / "latest.txt").write_text("new main code")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(["git", "-C", str(repo), "-c", "user.name=Synthetic", "-c",

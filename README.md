@@ -48,7 +48,7 @@ Close Focus, then run:
 "$HOME/.local/bin/focus-uninstall" --purge
 ```
 
-Review the checkout changes and confirm the paths to remove the installer-owned source, settings and receipt. Pi, shared packages and external case documents stay. Then use **Install** to fetch the current `main`. If you already ran the old uninstall command, see [removal](docs/source-install.md#removal).
+Review what will be deleted, then press **Enter** once to uninstall (or **Ctrl+C** to cancel). No paths to type. Pi, shared packages and external case documents stay. Then use **Install** to fetch the current `main`. If you already ran the old uninstall command, see [removal](docs/source-install.md#removal).
 
 ### Uninstall Pi
 

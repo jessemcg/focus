@@ -274,7 +274,7 @@ sibling UvEnvironments workflow; that repository is not a public dependency.
 
 ## Removal
 
-For a fresh reinstall, use `focus-uninstall --purge` as in the README and complete its confirmations. If an earlier uninstall already removed that command, finish with the retained engine:
+For a fresh reinstall, use `focus-uninstall --purge` as in the README and press **Enter** once after reviewing the preview, or **Ctrl+C** to cancel. If an earlier uninstall already removed that command, finish with the retained engine:
 
 ```sh
 /usr/bin/python3 -I "${XDG_DATA_HOME:-$HOME/.local/share}/focus/installer/focus_maintenance.py" uninstall --purge
@@ -296,8 +296,8 @@ focus-uninstall --purge --cleanup-packages --cleanup-pi
 
 Normal removal deletes owned commands, entry/icons, environment, private managed
 Python/tools and disposable cache, preserving source, settings and maintenance
-receipt/logs. Purge independently confirms installer-created source, owned Focus
-settings, maintenance and receipt/log deletion by their exact paths. It reports
+receipt/logs. Purge includes installer-created source, owned Focus settings, maintenance and
+receipt/logs in the same preview and Enter confirmation. No path entry is required. It reports
 modified/untracked/ignored files, additional branches and commits not represented
 by remote refs before source deletion. Pre-existing settings are not owned and are
 retained. Changed installed files, malformed receipts, symlinked roots or foreign

@@ -627,11 +627,16 @@ def uninstall(args) -> int:
         for key, path in files.items():
             if key != "engine" or args.purge:
                 say("ACTION", f"Remove owned file: {path}")
-        for name in ("source", "config", "maintenance", "state"):
-            say("ACTION" if args.purge else "OK", f"{'Offer purge of' if args.purge else 'Retain'}: {paths[name]}")
+        for name, owned in (("source", "source" in data["created"]), ("config", data.get("config_created")),
+                            ("maintenance", (paths["maintenance"] / MARKER).exists()), ("state", True)):
+            if paths[name].exists():
+                remove = args.purge and owned
+                say("ACTION" if remove else "OK", f"{'Remove' if remove else 'Retain'}: {paths[name]}")
+        changes = None
         if args.purge and "source" in data["created"] and paths["source"].exists():
             bound(paths["source"], data["installation_id"], paths["source"])
-            say("WARN", f"Source changes (including ignored additions): {source_changes(paths['source'])}")
+            changes = source_changes(paths["source"])
+            say("WARN", f"Source changes (including ignored additions): {changes}")
         if args.cleanup_packages:
             packages = Packages(data["package_family"])
             names = sorted(set(data.get("introduced_packages", [])) & packages.snapshot())
@@ -645,7 +650,8 @@ def uninstall(args) -> int:
         say("WARN", f"Pi/Node introduced resources {'require separate cleanup consent' if args.cleanup_pi else 'retained separately'}: {data.get('introduced_pi_resources', [])}")
         if args.dry_run:
             return 0
-        approve("Apply the normal removal preview? Source and settings still retained")
+        approve("Uninstall Focus and delete the listed files, including any listed checkout changes?"
+                if args.purge else "Remove Focus and retain its checkout and settings?", "")
         for key, path in files.items():
             if key != "engine":
                 path.unlink(missing_ok=True)
@@ -653,20 +659,17 @@ def uninstall(args) -> int:
             remove_tree(paths[name])
         data["phase"] = "uninstalled"; atomic_json(state / "receipt.json", data)
         refresh_caches(paths)
-        # Source, settings, and maintenance have independent, path-specific consent.
         if args.purge:
             if "source" in data["created"] and paths["source"].exists():
                 bound(paths["source"], data["installation_id"], paths["source"])
-                changes = source_changes(paths["source"])
-                say("WARN", f"Source changes (including ignored additions): {changes}")
-                approve("Delete installer-created Git checkout, including ALL listed changes?", str(paths["source"]))
+                if source_changes(paths["source"]) != changes:
+                    raise MaintenanceError("Checkout changed since the preview; source retained. Rerun uninstall.")
                 remove_tree(paths["source"])
             if paths["config"].exists():
                 if not data.get("config_created"):
                     say("WARN", "Pre-existing settings retained; installer does not own them")
                 else:
                     bound(paths["config"], data["installation_id"], paths["source"])
-                    approve("Delete Focus settings? Not any referenced case documents", str(paths["config"]))
                     remove_tree(paths["config"])
             if args.cleanup_pi:
                 say("WARN", "Pi/Node may serve unrelated work. Credential/session stores will remain")
@@ -698,7 +701,6 @@ def uninstall(args) -> int:
             # Keep curl/system Python available until supported Pi cleanup finishes.
             if args.cleanup_packages:
                 Packages(data["package_family"]).cleanup(data.get("introduced_packages", []))
-            approve("Delete maintenance utilities, receipt and private logs?", str(paths["state"]))
             if (paths["maintenance"] / MARKER).exists():
                 bound(paths["maintenance"], data["installation_id"], paths["source"])
                 remove_tree(paths["maintenance"])
