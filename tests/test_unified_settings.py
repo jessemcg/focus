@@ -43,11 +43,22 @@ class UnifiedSettingsTests(unittest.TestCase):
         w._set_color_control_value(w._grep_highlight_color_control, value, ui.DEFAULT_MATCH_COLOR)
         return w._read_color_control_value(w._grep_highlight_color_control, ui.DEFAULT_MATCH_COLOR)
 
-    def test_development_update_row_follows_agent_and_is_disabled(self):
+    def test_skills_folders_and_development_update_row(self):
         w = self.window()
         row = w._app_update.row
         self.assertEqual(row.get_title(), "App updates")
-        self.assertEqual(row.get_prev_sibling().get_title(), "Agent")
+        bundled = row.get_prev_sibling()
+        self.assertEqual(bundled.get_title(), "Bundled Agent Skills")
+        self.assertEqual(bundled.get_prev_sibling().get_title(), "Agent")
+        with patch.object(ui.Gio.AppInfo, 'launch_default_for_uri_async') as launch, tempfile.TemporaryDirectory() as folder:
+            bundled.get_activatable_widget().emit('clicked')
+            self.assertEqual(launch.call_args.args[0], (ui.FOCUS_PI_PROJECT_DIR / 'skills').as_uri())
+            w._set_skill_draft(SkillPreferences(folder=folder))
+            self.assertTrue(w.skill_open_button.get_visible())
+            w.skill_open_button.emit('clicked')
+            self.assertEqual(launch.call_args.args[0], Path(folder).as_uri())
+            w._clear_skill_folder(None)
+            self.assertFalse(w.skill_open_button.get_visible())
         self.assertFalse(w._app_update.button.get_sensitive())
         self.assertIn("GitHub installer", row.get_subtitle())
 

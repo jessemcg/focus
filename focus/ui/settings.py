@@ -208,6 +208,11 @@ class AiSettingsWindow(Adw.ApplicationWindow):
 
         agent_row = self._build_agent_settings_page()
         appearance_group.add(agent_row)
+        bundled = Adw.ActionRow(title="Bundled Agent Skills")
+        opener = self._skills_button("Bundled Agent Skills", lambda: FOCUS_PI_PROJECT_DIR / "skills")
+        bundled.add_suffix(opener)
+        bundled.set_activatable_widget(opener)
+        appearance_group.add(bundled)
         self._app_update = add_update_row(self, appearance_group.add, lambda: self.app.win, self._update_blocked)
 
         scrolled = Gtk.ScrolledWindow()
@@ -351,8 +356,32 @@ class AiSettingsWindow(Adw.ApplicationWindow):
         )
         return agent_row
 
+    def _skills_button(self, title, get_folder):
+        opener = Gtk.Button(label="Open Folder", valign=Gtk.Align.CENTER)
+        opener.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {title} Folder"])
+        opener.connect("clicked", lambda _: self._open_skills(title, get_folder()))
+        return opener
+
+    def _open_skills(self, title, folder):
+        if not folder.is_dir():
+            self._show_status_toast(f"{title} folder not found: {folder}")
+            return
+
+        def finished(_source, result):
+            try:
+                Gio.AppInfo.launch_default_for_uri_finish(result)
+            except GLib.Error as exc:
+                self._show_status_toast(f"Unable to open {title}: {exc.message}")
+
+        try:
+            Gio.AppInfo.launch_default_for_uri_async(folder.absolute().as_uri(), None, None, finished)
+        except GLib.Error as exc:
+            self._show_status_toast(f"Unable to open {title}: {exc.message}")
+
     def _add_research_skill_rows(self, parent: Adw.ExpanderRow) -> None:
         self.skill_folder_row = Adw.ActionRow(title="Research skills folder", use_markup=False)
+        self.skill_open_button = self._skills_button("Research Skills", lambda: Path(self._skill_draft.folder))
+        self.skill_folder_row.add_suffix(self.skill_open_button)
         choose = Gtk.Button(icon_name="folder-open-symbolic", valign=Gtk.Align.CENTER)
         self.skill_clear_button = Gtk.Button(icon_name="edit-clear-symbolic", valign=Gtk.Align.CENTER)
         for button, label, handler in (
@@ -415,6 +444,7 @@ class AiSettingsWindow(Adw.ApplicationWindow):
     def _sync_skill_rows(self) -> None:
         draft = self._skill_draft
         self.skill_folder_row.set_subtitle(self._skill_error or draft.folder or "Off · Choose a folder of Markdown questions")
+        self.skill_open_button.set_visible(bool(draft.folder))
         self.skill_clear_button.set_visible(bool(draft.folder))
         self.skill_model_row.set_visible(bool(draft.folder))
         self.skill_effort_row.set_visible(bool(draft.folder))
