@@ -24,6 +24,12 @@ def config_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))) / "focus"
 
 
+def uses_mcglaw_selection() -> bool:
+    """Only the maintained MCGLAW checkout follows the local case picker."""
+    return (not os.environ.get("FOCUS_CONFIG_DIR") and
+            PROJECT_DIR == Path.home() / "Dropbox/MCGLAW/config_files/scripts/PROJECTS/Focus")
+
+
 def config_file() -> Path:
     return config_dir() / "config.json"
 

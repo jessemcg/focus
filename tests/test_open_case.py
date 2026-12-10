@@ -22,7 +22,8 @@ def test_home_defaults_and_open_before_closed(monkeypatch, tmp_path):
         helper = importlib.reload(current_case)
     base = tmp_path / "Dropbox" / "MCGLAW"
     args = helper.parse_args([])
-    assert args.current_case_file == base / "config_files/scripts/misc/currently_selected_case"
+    assert args.current_case_file == tmp_path / ".local/state/mcglaw/currently_selected_case"
+    assert args.config is None
     assert args.open_root == base / "OPEN_CASES"
     assert args.closed_root == base / "CLOSED_CASES"
     for root in (args.open_root, args.closed_root):
@@ -34,6 +35,25 @@ def test_home_defaults_and_open_before_closed(monkeypatch, tmp_path):
     assert override.config == tmp_path / "cfg"
     assert helper.resolve_case_dir("Example", [override.open_root, override.closed_root]) == args.closed_root / "Example"
     importlib.reload(current_case)
+
+
+def test_maintained_launch_requires_local_selection(monkeypatch, tmp_path):
+    from focus import cli, paths
+
+    monkeypatch.setattr(paths, 'uses_mcglaw_selection', lambda: True)
+    monkeypatch.setattr(current_case, 'CURRENT_CASE_FILE', tmp_path / 'state' / 'selection')
+    monkeypatch.setattr(current_case, 'OPEN_CASES_ROOT', tmp_path / 'cases')
+    monkeypatch.setattr(current_case, 'CLOSED_CASES_ROOT', tmp_path / 'closed')
+    launch = Mock(return_value=0)
+    monkeypatch.setattr(app_module, 'run', launch)
+    assert cli.main([]) == 1
+    launch.assert_not_called()
+    bundle = tmp_path / 'cases/Example/0_record/case_bundle'
+    bundle.mkdir(parents=True)
+    current_case.CURRENT_CASE_FILE.parent.mkdir()
+    current_case.CURRENT_CASE_FILE.write_text('Example\n')
+    assert cli.main([]) == 0
+    launch.assert_called_once_with(input_dir=bundle)
 
 
 def test_open_case_is_in_header_not_document_menu():

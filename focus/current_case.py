@@ -10,10 +10,9 @@ from pathlib import Path
 
 
 MCGLAW_ROOT = Path.home() / "Dropbox" / "MCGLAW"
-CURRENT_CASE_FILE = MCGLAW_ROOT / "config_files/scripts/misc/currently_selected_case"
+CURRENT_CASE_FILE = Path.home() / ".local/state/mcglaw/currently_selected_case"
 OPEN_CASES_ROOT = MCGLAW_ROOT / "OPEN_CASES"
 CLOSED_CASES_ROOT = MCGLAW_ROOT / "CLOSED_CASES"
-FOCUS_CONFIG = Path(__file__).resolve().parent.parent / "config.json"
 BUNDLE_RELATIVE_PATH = Path("0_record") / "case_bundle"
 
 
@@ -36,7 +35,7 @@ def _normalize_root(root: Path) -> Path:
 
 def read_current_case(case_file: Path) -> str:
     if not case_file.is_file():
-        raise CurrentCaseFocusError(f"Current case file not found: {case_file}")
+        raise CurrentCaseFocusError(f"Current case file not found: {case_file}. Select a case in CurrentCaseTui on this computer.")
     return _clean_case_name(case_file.read_text(encoding="utf-8"))
 
 
@@ -88,10 +87,17 @@ def update_focus_config(config_path: Path, input_dir: Path) -> bool:
     return True
 
 
-def refresh_focus_config(args: argparse.Namespace) -> bool:
+def selected_bundle(args: argparse.Namespace) -> Path:
     case_name = read_current_case(args.current_case_file)
-    case_dir = resolve_case_dir(case_name, [args.open_root, args.closed_root])
-    bundle = resolve_case_bundle(case_dir)
+    return resolve_case_bundle(resolve_case_dir(case_name, [args.open_root, args.closed_root]))
+
+
+def refresh_focus_config(args: argparse.Namespace) -> bool:
+    bundle = selected_bundle(args)
+    if args.config is None:
+        if not args.quiet:
+            print(bundle)
+        return False
     changed = update_focus_config(args.config, bundle)
     if not args.quiet:
         action = "Updated" if changed else "Already current"
@@ -106,7 +112,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--current-case-file", type=Path, default=CURRENT_CASE_FILE)
     parser.add_argument("--open-root", type=Path, default=OPEN_CASES_ROOT)
     parser.add_argument("--closed-root", type=Path, default=CLOSED_CASES_ROOT)
-    parser.add_argument("--config", type=Path, default=FOCUS_CONFIG)
+    parser.add_argument("--config", type=Path, help="Explicitly export the resolved path to this config instead of printing it")
     parser.add_argument("--quiet", action="store_true")
     return parser.parse_args(argv)
 
@@ -115,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         refresh_focus_config(args)
-    except CurrentCaseFocusError as exc:
+    except (CurrentCaseFocusError, OSError) as exc:
         print(f"Warning: {exc}", file=sys.stderr)
         return 1
     return 0

@@ -76,7 +76,7 @@ PROSE_INSERT_RECORD_CITATIONS_ACTION = "insert-record-citations"
 
 GLib.set_application_name(APPLICATION_NAME)
 
-from .paths import AGENT_RESOURCES, config_file
+from .paths import AGENT_RESOURCES, config_file, uses_mcglaw_selection
 
 CONFIG_FILE = config_file()
 CONFIG_KEY_INPUT_DIR = "input_dir"
@@ -621,6 +621,8 @@ def load_input_dir_from_config() -> Path:
 
 
 def save_input_dir_to_config(path: Path) -> None:
+    if uses_mcglaw_selection():  # A manually opened folder is a window override.
+        return
     config = _read_config()
     resolved = path.expanduser().resolve(strict=False)
     normalized = _normalize_input_dir(resolved)

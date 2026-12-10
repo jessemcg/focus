@@ -12,9 +12,18 @@ from pathlib import Path
 
 
 def _cmd_app(args: argparse.Namespace) -> int:
-    from .app import run
+    from .paths import uses_mcglaw_selection
 
-    return run(input_dir=args.directory)
+    directory = args.directory
+    if directory is None and uses_mcglaw_selection():
+        from . import current_case
+        try:
+            directory = current_case.selected_bundle(current_case.parse_args([]))
+        except (current_case.CurrentCaseFocusError, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+    from .app import run
+    return run(input_dir=directory)
 
 
 def _cmd_refresh_current_case(args: argparse.Namespace) -> int:
@@ -54,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     refresh_parser = subparsers.add_parser(
         "refresh-current-case",
-        help="point Focus config at the currently selected case bundle",
+        help="print the locally selected case bundle (or export to an explicit --config)",
     )
     refresh_parser.add_argument("--current-case-file", type=Path, default=None)
     refresh_parser.add_argument("--open-root", type=Path, default=None)
