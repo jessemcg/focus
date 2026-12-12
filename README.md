@@ -63,35 +63,11 @@ Focus's AI questions. Pi credentials and saved sessions are retained.
 
 ## Get started
 
-Launch **Focus** from your applications menu or run `focus`. Click the **Open Case…**
-folder icon at the top left and select a RecordPrep case bundle.
+Launch **Focus**, click **Open Case…**, and select a RecordPrep case bundle.
 
-Basic browsing needs a `text_pages/` folder; source-linked AI answers also need
-`artifacts/source_map.json`. Summaries and page images appear when included.
-In **Case Tools → Case Overview**, read the prepared text or choose **Make visual**.
-**Make visual** and **Regenerate** immediately send full completed summaries to
-the **Skill model** provider (or Agent Q&A if inherited). Charges may apply.
-The [visual](docs/case-visual.md) saves
-with the case and reopens offline. It’s for orientation only; verify against the source pages.
-
-Hover in the right-hand navigation area to see the hint at its bottom. Scroll to
-navigate, left-click for next, or right-click for back. When a page has an image,
-its thumbnail sits below the navigation area.
-On an enlarged page image, left-click the image to go forward or right-click it to go back.
-
-The **Answer / Session** controls lead directly into the answer or session view,
-without a metadata line. In **Answer**, tables use the surrounding text font and wrap
-to fit the pane, including when you reopen a saved answer. Research and save
-metadata remain stored with answers.
-Click the PDF icon beside **Saved** or in a summary’s toolbar to open its PDF, then use your PDF viewer’s **Print** or **Save a Copy** action.
-
-Use **Agent Q&A** to ask questions and follow up. AI questions send selected record
-text to your chosen model provider; check its confidentiality terms before using
-sensitive records. Verify answers against the source.
-
-For reusable questions, set a **Research skills folder** in **Settings → Agent**,
-then pick a skill beside **New question**. Skills start research; **Save Answer**
-keeps the result. See the [Research Skills file guide](docs/research-skills.md).
+- Browse the record or choose a summary in **Case Tools**.
+- Choose **Case Overview → Make visual** for an [interactive overview](docs/case-visual.md).
+- Ask a question in **Agent Q&A** and follow the citations to the source pages.
 
 ## License
 
