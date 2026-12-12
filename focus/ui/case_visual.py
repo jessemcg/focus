@@ -59,7 +59,7 @@ class CaseVisual:
         self.reset()
 
     def _button(self, label, callback):
-        button = Gtk.Button(label=label, css_classes=['flat'])
+        button = Gtk.Button(label=label, css_classes=['flat', 'no-bold'])
         self.controls.insert(button, -1)
         button.connect('clicked', lambda _: callback())
         return button
