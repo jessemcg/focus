@@ -460,7 +460,8 @@ def test_superseded_print_never_publishes(preview, monkeypatch, change) -> None:
     else:
         monkeypatch.setattr(app_module, "close_settings_before_parent", lambda _: False)
         app._image_print_window = app._transcript_breakdown_window = None
-        for name in ("_clear_citation_extent", "_stop_grep_search_if_running", "_stop_agent_terminal",
+        for name in ("_clear_citation_extent", "_cancel_record_viewport_restore",
+                     "_stop_grep_search_if_running", "_stop_agent_terminal",
                      "_stop_agent_answer_polling", "_cleanup_agent_answer_artifact",
                      "_stop_ai_panel_resize_tracking", "_cancel_pending_summary_scroll_restore"):
             setattr(app, name, lambda: None)

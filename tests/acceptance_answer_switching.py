@@ -111,11 +111,32 @@ summaries.mkdir(parents=True, exist_ok=True)
     encoding="utf-8",
 )
 
+TABLE = ('| Record entry | Reference |\n| --- | --- |\n'
+         '| “a quoted phrase” | [First page](page: 1) |\n'
+         '| Hearing | A longer explanation that wraps within the answer pane. |\n')
+
+
+def table_has_links(state):
+    grid = state.view.get_first_child()
+    if not isinstance(grid, core.Gtk.Grid):
+        return False
+    phrase_frame = grid.get_child_at(0, 1)
+    for frame, kind in ((phrase_frame, 'phrase'), (phrase_frame.get_next_sibling(), 'page')):
+        cell = frame.get_child()
+        if cell.get_wrap_mode() != core.Gtk.WrapMode.WORD_CHAR or not cell.has_css_class('ai-output-view'):
+            return False
+        tags = cell.get_buffer().get_start_iter().get_tags()
+        if not any(state.link_lookup.get(tag, (None,))[0] == kind for tag in tags):
+            return False
+    return True
+
+
 answer_ids: list[str] = []
 for index in range(ANSWER_COUNT):
     body = (
         f"# Synthetic Answer {index}\n"
         f"*Bottom line {index}*\n\n"
+        + TABLE + "\n"
         + "\n\n".join(
             f"Paragraph {line} of synthetic answer {index} with \u201ca quoted phrase\u201d."
             for line in range(12)
@@ -194,7 +215,7 @@ def prepare():  # type: ignore[no-untyped-def]
     application._ai_panel_revealer.set_reveal_child(True)
 
     # Start a live snapshot so Session/Latest transitions are meaningful.
-    live_markup = "# Live Answer\n*Still live*\n\nLive body paragraph.\n"
+    live_markup = "# Live Answer\n*Still live*\n\n" + TABLE
     metadata = parse_answer_metadata(live_markup, question="Live question?", partial=False)
     live = AgentAnswerSnapshot(
         answer_id=new_answer_id(),
@@ -216,6 +237,7 @@ def prepare():  # type: ignore[no-untyped-def]
     application._reload_saved_answers()
 
     state = {"index": 0, "failures": [],
+             "live_table": table_has_links(application._ai_outputs[core.AI_VIEW_AGENT_QA]),
              "print_visibility": same_pdf_icon and not print_button.get_visible()}
     style_manager = core.Adw.StyleManager.get_default()
 
@@ -321,6 +343,9 @@ def _finish(state: dict) -> None:  # type: ignore[no-untyped-def]
         visible == core.AI_VIEW_AGENT_QA
         and displayed is not None
         and displayed.answer_id == expected.answer_id
+        and state['live_table']
+        and table_has_links(application._ai_outputs[core.AI_VIEW_AGENT_QA])
+        and TABLE in displayed.markdown
         and critical_count["n"] == 0
         and position_ok
         and state["print_visibility"]

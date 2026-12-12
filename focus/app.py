@@ -54,6 +54,7 @@ from .agent_followup import (
     text_transport_error,
 )
 from .answer_metadata import parse_answer_metadata
+from .answer_table_view import install_tables, text_iter_at_point
 from .answer_pdf_preview import StagedAnswerPDF, stage_answer_pdf
 from .pi_runtime import PROJECT_PI_SETTINGS_PATH, PiRuntimeError, available_pi_models
 from .research_runtime import ResearchPin, stage_research_resources
@@ -2678,6 +2679,11 @@ class Focus(Adw.Application):
             "textview.ai-output-view { "
             f"color: {color_value}; font-size: {self._ai_font_size_pt}pt; line-height: {AI_OUTPUT_LINE_HEIGHT}; "
             "}"
+            ".answer-table { border-top: 1px solid alpha(currentColor, 0.35); "
+            "border-left: 1px solid alpha(currentColor, 0.35); }"
+            ".answer-table > frame { border: none; border-radius: 0; "
+            "border-right: 1px solid alpha(currentColor, 0.35); "
+            "border-bottom: 1px solid alpha(currentColor, 0.35); }"
             # FlowBox children are layout wrappers, not additional controls.
             # Keep their padding/focus outlines, but let only the inner widgets
             # paint hover/active backgrounds (shared by all summary kinds).
@@ -3145,6 +3151,7 @@ class Focus(Adw.Application):
         link_lookup: dict[Gtk.TextTag, tuple[str, str]],
         scroller: Gtk.ScrolledWindow | None,
         protected_prefix: int = 0,
+        *, answer_view: Gtk.TextView | None = None,
     ) -> None:
         if not buffer:
             return
@@ -3174,7 +3181,9 @@ class Focus(Adw.Application):
                 continue
             mapped_phrase_spans.append((mapped_start, mapped_end, phrase))
 
-        rendered_text, markdown_spans, orig_to_clean = _render_markdown_text(rendered_text)
+        rendered_text, markdown_spans, orig_to_clean = _render_markdown_text(
+            rendered_text, answer_tables=answer_view is not None
+        )
         buffer.set_text(rendered_text)
         self._apply_markdown_spans(buffer, markdown_spans)
         if buffer is self._summary_buffer:
@@ -3239,6 +3248,8 @@ class Focus(Adw.Application):
             link_lookup[tag] = ("page", page_str)
             buffer.apply_tag(tag, start_iter, end_iter)
             link_tags.append(tag)
+        if answer_view is not None:
+            install_tables(answer_view, markdown_spans, self._on_search_selection_changed)
         if scroller:
             scroller.queue_resize()
 
@@ -3253,6 +3264,7 @@ class Focus(Adw.Application):
             state.link_lookup,
             state.scroller,
             protected_prefix,
+            answer_view=state.view if state is self._ai_outputs.get(AI_VIEW_AGENT_QA) else None,
         )
 
     def _load_quotation_navigation(self, path):
@@ -3745,6 +3757,7 @@ class Focus(Adw.Application):
         if not state.click_gesture:
             click = Gtk.GestureClick.new()
             click.set_button(Gdk.BUTTON_PRIMARY)
+            click.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
             click.connect("released", self._on_ai_output_click, view, state.link_lookup)
             view.add_controller(click)
             state.click_gesture = click
@@ -3768,14 +3781,7 @@ class Focus(Adw.Application):
         y: float,
         lookup: dict[Gtk.TextTag, tuple[str, str]],
     ) -> tuple[str, str] | None:
-        bx, by = textview.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
-        iter_result = textview.get_iter_at_location(int(bx), int(by))
-        if isinstance(iter_result, tuple):
-            success, iter_ = iter_result
-            if not success:
-                return None
-        else:
-            iter_ = iter_result
+        iter_ = text_iter_at_point(textview, x, y)
         if iter_ is None:
             return None
         for tag in iter_.get_tags():
@@ -3813,12 +3819,11 @@ class Focus(Adw.Application):
         button = gesture.get_current_button()
         if button and button != Gdk.BUTTON_PRIMARY:
             return
-        view.grab_focus()
-        view.set_cursor_visible(False)
         link = self._ai_link_at_coords(view, x, y, lookup)
-        if not link:
-            return
-        self._activate_link(link)
+        if link:
+            view.grab_focus()
+            view.set_cursor_visible(False)
+            self._activate_link(link)
 
     def _install_summary_link_controllers(self) -> None:
         if not self._summary_view:
@@ -6649,6 +6654,10 @@ class Focus(Adw.Application):
                 selected = None
             return (selected or "").strip()
         state = self._ai_outputs.get(AI_VIEW_AGENT_QA)
+        if state:
+            cell = getattr(state.view, '_selected_table_cell', None)
+            if cell is not None:
+                return self._get_buffer_selection(cell)
         return self._get_buffer_selection(state.buffer if state else None)
 
     def _get_buffer_selection(self, buffer: Gtk.TextBuffer | None) -> str:

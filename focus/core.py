@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
+from .answer_tables import table_lines
 from .record_categories import Category, Classification, PALETTE, heading_category, display_heading
 
 import gi
@@ -2608,7 +2609,7 @@ def parse_image_page_selection(raw: str) -> list[int] | None:
     return pages
 
 
-def _render_markdown_text(text: str) -> tuple[str, list[tuple[int, int, str]], list[int]]:
+def _render_markdown_text(text: str, *, answer_tables: bool = False) -> tuple[str, list[tuple[int, int, str]], list[int]]:
     spans: list[tuple[int, int, str]] = []
     if not text:
         return "", spans, [0]
@@ -2663,7 +2664,10 @@ def _render_markdown_text(text: str) -> tuple[str, list[tuple[int, int, str]], l
         segment_map[len(segment)] = seg_clean
         return "".join(segment_out), segment_spans, segment_map
 
-    for line in text.splitlines(keepends=True):
+    lines = text.splitlines(keepends=True)
+    tables = table_lines(lines, _process_emphasis) if answer_tables else iter(())
+    table_line = next(tables, None)
+    for index, line in enumerate(lines):
         line_start = pos
         line_end = pos + len(line)
         has_newline = line.endswith("\n")
@@ -2695,9 +2699,15 @@ def _render_markdown_text(text: str) -> tuple[str, list[tuple[int, int, str]], l
         if bullet_match:
             bullet_index = bullet_match.end() - 1
             line_content = f"{line_content[:bullet_index]}•{line_content[bullet_index + 1:]}"
-        line_out, line_spans, line_map = _process_emphasis(line_content, clean_index)
+        if table_line is not None and index == table_line[0]:
+            line_out, relative_spans, line_map = table_line[1]
+            line_spans = [(clean_index + a, clean_index + b, kind) for a, b, kind in relative_spans]
+            content_start, heading_level, is_blockquote = line_start, 0, False
+            table_line = next(tables, None)
+        else:
+            line_out, line_spans, line_map = _process_emphasis(line_content, clean_index)
         out.append(line_out)
-        for idx in range(len(line_content) + 1):
+        for idx in range(len(line_map)):
             orig_to_clean[content_start + idx] = line_map[idx] + clean_index
         if heading_level and line_out:
             spans.append((clean_index, clean_index + len(line_out), f"heading{heading_level}"))
