@@ -7,7 +7,6 @@ from ..case_visual_run import Status, generate, node_path, selection
 from ..case_visual_store import Saved, load
 from .visual_grid import Grid
 
-NOTICE = 'Orientation only · Verify against the source pages.'
 KINDS = {'hearing': 'Hearings', 'reports': 'Reports', 'motions': 'Motions', 'minutes': 'Minute orders'}
 CSS = b'''
 .visual-terminal { padding: 0; background: transparent; }
@@ -36,7 +35,6 @@ class CaseVisual:
         app._ai_output_scrollers.append(self.scroller)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.scroller.set_child(self.content)
-        self.notice = caption(NOTICE)
         self.message = caption()
         self.message.set_accessible_role(Gtk.AccessibleRole.STATUS)
         self.status = caption()
@@ -179,17 +177,13 @@ class CaseVisual:
                 return
         if self.grid:
             self.grid.widget.set_visible(showing)
-        self.notice.set_visible(showing)
         self.expand.set_label('Collapse' if self.expanded else 'Expand')
         self.status.set_visible(not showing)
         self.status.set_label('Summary coverage: ' + coverage(self.inputs.coverage) if self.usable else
                               'Current summaries unavailable. The saved visual may be out of date.')
         if self.verifying:
             self.status.set_label('Checking saved visual…')
-        if self.saved.artifact:
-            self.notice.set_label(('' if self.current else 'Previous visual · ') + NOTICE)
-            self.notice.set_tooltip_text(self.details())
-            self.notice.update_property([Gtk.AccessibleProperty.DESCRIPTION], [self.details()])
+        self.expand.set_tooltip_text(self.details() if self.saved.artifact else None)
         self.visual.set_label('Visual' if self.current else 'Previous visual')
         self.make.set_label('Regenerate' if self.saved.revision else 'Make visual')
         self.make.set_sensitive(bool(self.node and Vte and self.choice and not self.blocked and not self.running))

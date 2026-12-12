@@ -138,7 +138,7 @@ def test_case_tools_overview_presentation_and_refresh(tmp_path, monkeypatch):
             return {tag.get_property("name") for tag in buffer.get_iter_at_offset(offset).get_tags()}
 
         expected = (
-            "Case Overview", "Orientation aid only.", "Parties and Roles", "Procedural Posture",
+            "Case Overview", "Parties and Roles", "Procedural Posture",
             "Key Events", "Principal Issues", "Record Scope", "The fixture ends with this final orientation paragraph.",
         )
         assert [contents().index(text) for text in expected] == sorted(contents().index(text) for text in expected)
@@ -146,7 +146,9 @@ def test_case_tools_overview_presentation_and_refresh(tmp_path, monkeypatch):
         assert contents().rstrip().endswith(expected[-1])
         assert "- January 2, 2030" in contents()
         assert "md-h1" in tags_at("Case Overview")
-        assert "md-blockquote" in tags_at("Orientation aid only.")
+        assert "Orientation aid only." not in contents()
+        assert "Verify every factual claim" not in contents()
+        assert "Orientation aid only." in overview_payload(first)['content']
         assert "md-h2" in tags_at("Record Scope")
         assert tags_at("applicant") == {"md-bold"}
         assert tags_at("respondent") == {"md-italic"}

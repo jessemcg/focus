@@ -6790,7 +6790,6 @@ class Focus(Adw.Application):
         # when the shared panel sizing code collapses the inactive scroller.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         page.append(self._case_visual.message)
-        page.append(self._case_visual.notice)
         page.append(self._case_visual.scroller)
         page.append(scroller)
         return page
@@ -6800,7 +6799,11 @@ class Focus(Adw.Application):
             return
         self._overview_markdown = markdown
         if self._overview_buffer is not None:
-            text, spans, _mapping = _render_markdown_text(markdown)
+            # Hide only RecordPrep's standard notice in the reader, not in Q&A inputs.
+            notice = ("> Orientation aid only. Verify every factual claim against mapped source "
+                      "pages before relying on or citing it.")
+            display = re.sub(rf"(?m)^{re.escape(notice)}[ \t]*(?:\n\n?|$)", "", markdown, count=1)
+            text, spans, _mapping = _render_markdown_text(display)
             self._overview_buffer.set_text(text)
             self._apply_markdown_spans(self._overview_buffer, spans)
         if self._overview_scroller is not None:
