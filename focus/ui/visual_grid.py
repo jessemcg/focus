@@ -2,7 +2,7 @@
 from queue import Full
 from threading import Thread
 
-from ..core import Adw, Gdk, GLib, Gtk, Pango, Vte
+from ..core import Adw, Gdk, GLib, Gtk, Vte
 from ..visual_viewer import VisualJob
 
 # Contrast-checked against the answer card in each appearance. The terminal
@@ -37,9 +37,8 @@ def clear(parent):
 
 
 class Grid:
-    def __init__(self, artifact, node, failed, font_size):
+    def __init__(self, artifact, node, failed):
         self.failed = failed
-        self.font_size = font_size
         self.frame = None
         self.mode = True
         self.waiting = False
@@ -67,11 +66,9 @@ class Grid:
         self.view.get_hadjustment().connect('changed', lambda *_: self._queue_paint())
         self.terminal.connect('char-size-changed', lambda *_: self._queue_paint())
         self.widget.connect('map', lambda *_: self._queue_paint())
-        settings = Gtk.Settings.get_default()
-        self._font()
+        # Use VTE's terminal font like the Pi session, not the answer prose size.
         manager = Adw.StyleManager.get_default()
-        self.watchers = [(settings, settings.connect('notify::gtk-font-name', lambda *_: self._font())),
-                         (manager, manager.connect('notify::dark', lambda *_: self._colors())),
+        self.watchers = [(manager, manager.connect('notify::dark', lambda *_: self._colors())),
                          (manager, manager.connect('notify::high-contrast', lambda *_: self._colors()))]
         self._colors()
 
@@ -101,18 +98,6 @@ class Grid:
         for obj, handler in self.watchers:
             obj.disconnect(handler)
         self.watchers.clear()
-
-    def set_font_size(self, size):
-        self.font_size = size
-        self._font()
-
-    def _font(self):
-        font = Pango.FontDescription.from_string(Gtk.Settings.get_default().get_property('gtk-font-name'))
-        font.set_family('monospace')
-        font.set_size(round(self.font_size * Pango.SCALE))
-        self.terminal.set_font(font)
-        self.painted = None
-        self._queue_paint()
 
     def _colors(self):
         self.colors = _DARK if Adw.StyleManager.get_default().get_dark() else _LIGHT

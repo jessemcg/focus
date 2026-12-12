@@ -1240,7 +1240,7 @@ class Focus(Adw.Application):
         self._main_root = main_root
         main_root.append(self._ai_panel_revealer)
 
-        document_shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self._document_shell = document_shell = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         document_shell.set_hexpand(True)
         document_shell.set_vexpand(True)
         document_shell.set_margin_start(12)
@@ -1831,6 +1831,13 @@ class Focus(Adw.Application):
 
         self._ai_view_stack.set_visible(True)
         max_panel_height = self._embedded_ai_panel_max_height(host_height)
+        visual = self._case_visual
+        if visual and visual.active and visual.showing and visual.expanded:
+            # The document shell's GTK minimum includes its toolbar, navigation
+            # zone and actual thumbnail. Only raise the natural-height ceiling;
+            # short visuals leave the rest of the space to the record.
+            minimum = self._document_shell.measure(Gtk.Orientation.VERTICAL, self._main_root.get_width())[0]
+            max_panel_height = max(0, self._main_root.get_height() - minimum)
         chrome_height = self._embedded_ai_panel_chrome_height()
         body_spacing = (
             self._ai_panel_root.get_spacing()
@@ -4628,6 +4635,8 @@ class Focus(Adw.Application):
         self._image_preview_button.set_tooltip_text(f"Open page {page:04d} image")
         self._image_preview_button.set_sensitive(True)
         self._image_preview_button.set_visible(True)
+        if self._case_visual and self._case_visual.expanded:
+            self._queue_embedded_ai_panel_height_update(after_render=True)
 
     def _clear_image_preview(self) -> None:
         if self._image_preview_picture:
@@ -4637,6 +4646,8 @@ class Focus(Adw.Application):
         if self._image_preview_button:
             self._image_preview_button.set_sensitive(False)
             self._image_preview_button.set_visible(False)
+            if self._case_visual and self._case_visual.expanded:
+                self._queue_embedded_ai_panel_height_update(after_render=True)
 
     def _on_image_preview_clicked(self, _button: Gtk.Button) -> None:
         self._set_show_image(True)
@@ -4798,8 +4809,6 @@ class Focus(Adw.Application):
             record_font_family = _normalize_record_font_family_name(record_font_family_name)
         self._font_size_pt = base
         self._ai_font_size_pt = ai
-        if getattr(self, '_case_visual', None) and self._case_visual.grid:
-            self._case_visual.grid.set_font_size(ai)
         self._table_font_size_pt = table
         self._record_font_family_name = record_font_family
         self._record_font_family_css = _record_font_css_for_name(record_font_family)
@@ -6780,7 +6789,6 @@ class Focus(Adw.Application):
         # Size the scroller, not the stack page: the page stays visible even
         # when the shared panel sizing code collapses the inactive scroller.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        page.append(self._case_visual.disclosure)
         page.append(self._case_visual.message)
         page.append(self._case_visual.notice)
         page.append(self._case_visual.scroller)

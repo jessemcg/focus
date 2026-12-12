@@ -1,7 +1,7 @@
 """Case Overview controller. The only paid entry point is the generation button."""
 from threading import Event, Thread
 
-from ..core import Adw, AI_VIEW_CASE_OVERVIEW, Gdk, GLib, Gtk, Pango, Vte, load_ai_settings
+from ..core import AI_VIEW_CASE_OVERVIEW, Gdk, GLib, Gtk, Pango, Vte, load_ai_settings
 from ..case_visual_inputs import snapshot
 from ..case_visual_run import Status, generate, node_path, selection
 from ..case_visual_store import Saved, load
@@ -45,14 +45,17 @@ class CaseVisual:
         self.visual = self._button('Visual', lambda: self.choose(True))
         self.expand = self._button('Expand', self._expand)
         self.make = self._button('Make visual', self._start)
-        self.disclosure = caption()
+        self.expanded = False
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect('key-pressed', self._escape)
+        app.win.add_controller(keys)
         self.cancel = self._button('Cancel', self._cancel)
         self.save = self._button('Retry save', lambda: self._start(retry=True))
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(self.controls.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        self.grid = self.window = self.job = None
-        self.epoch = self.scan = self.running = 0
+        self.grid = self.job = None
+        self.scan = self.running = 0
         self.reset()
 
     def _button(self, label, callback):
@@ -78,7 +81,6 @@ class CaseVisual:
         return bool(self.app._overview_markdown or self.viewable or self.usable or self.job or self.retry)
 
     def reset(self):
-        self.epoch += 1
         self.scan += 1
         if self.job:
             self.job.set()
@@ -92,8 +94,7 @@ class CaseVisual:
         self.update()
 
     def _dispose(self):
-        if self.window:
-            self._collapse(restore=False)
+        self.expanded = False
         if self.grid:
             self.grid.close()
             self.content.remove(self.grid.widget)
@@ -171,7 +172,7 @@ class CaseVisual:
         showing = self.showing
         if showing and self.active and not self.grid:
             try:
-                self.grid = Grid(self.saved.artifact, self.node, self._failed, self.app._ai_font_size_pt)
+                self.grid = Grid(self.saved.artifact, self.node, self._failed)
                 self.content.append(self.grid.widget)
             except Exception:
                 self._failed()
@@ -179,6 +180,7 @@ class CaseVisual:
         if self.grid:
             self.grid.widget.set_visible(showing)
         self.notice.set_visible(showing)
+        self.expand.set_label('Collapse' if self.expanded else 'Expand')
         self.status.set_visible(not showing)
         self.status.set_label('Summary coverage: ' + coverage(self.inputs.coverage) if self.usable else
                               'Current summaries unavailable. The saved visual may be out of date.')
@@ -199,13 +201,6 @@ class CaseVisual:
                                 (self.cancel, self.job), (self.save, self.retry and not self.job)]:
             button.set_visible(bool(visible))
             button.get_parent().set_visible(bool(visible))
-        disclose = self.make.get_visible() and self.make.get_sensitive()
-        self.disclosure.set_visible(disclose)
-        if disclose:
-            kinds = coverage(self.inputs.coverage)
-            self.disclosure.set_label(
-                f'{self.choice.label} · Sends full summaries. Charges may apply.'
-                + (f'\n{kinds}' if showing or self.app._overview_markdown else ''))
         info = self.feedback or self.error
         if self.saved.damaged and not info:
             info = 'Saved visual damaged.'
@@ -235,7 +230,7 @@ class CaseVisual:
             inputs, revision, artifact = self.retry
             argv = None
         else:
-            if not self.usable or not self.make.get_sensitive() or not self.disclosure.get_visible():
+            if not self.usable or not self.make.get_sensitive():
                 return
             inputs, revision, artifact = self.inputs, self.saved.revision, None
             try:
@@ -288,41 +283,14 @@ class CaseVisual:
         return False
 
     def _expand(self):
-        if not self.grid or self.window:
+        if not self.grid or not self.active or not self.showing:
             return
-        self.position = self.scroller.get_vadjustment().get_value()
-        win = self.window = Adw.Window(transient_for=self.app.win, modal=True, resizable=True,
-                                       default_width=1080, default_height=840, title='Case Overview')
-        header = Adw.HeaderBar()
-        header.set_title_widget(Adw.WindowTitle(title=self.app._case_name or 'Case Overview', subtitle=self.details()))
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        box.append(header)
-        box.append(caption(self.notice.get_label()))
-        self.content.remove(self.grid.widget)
-        self.expanded = Gtk.ScrolledWindow(vexpand=True, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
-        self.expanded.set_child(self.grid.widget)
-        box.append(self.expanded)
-        win.set_content(box)
-        win.connect('close-request', lambda *_: self._collapse())
-        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect('key-pressed', lambda _, key, *_args: key == Gdk.KEY_Escape and self._collapse())
-        win.add_controller(keys)
-        win.present()
+        self.expanded = not self.expanded
+        self.update()
+        self.expand.grab_focus()
 
-    def _collapse(self, restore=True):
-        win, self.window = self.window, None
-        self.expanded.set_child(None)
-        self.expanded = None
-        self.content.append(self.grid.widget)
-        win.destroy()
-        if restore:
-            self.expand.grab_focus()
-            epoch, position = self.epoch, self.position
-
-            def restore_scroll():
-                if self.epoch == epoch and not self.window:
-                    self.scroller.get_vadjustment().set_value(position)
-                return False
-
-            GLib.timeout_add(150, restore_scroll)
-        return True
+    def _escape(self, _controller, key, *_args):
+        if key == Gdk.KEY_Escape and self.expanded and self.expand.get_mapped():
+            self._expand()
+            return True
+        return False

@@ -58,20 +58,13 @@ class Selection:
     model: str | None
     effort: str | None
     inherited: bool
-    skill: bool = False
-
-    @property
-    def label(self):
-        name = f'{self.provider}/{self.model}' if self.provider else 'Pi default'
-        prefix = 'Skill model' if self.skill else 'Inherited Pi' if self.inherited else 'Agent Q&A'
-        return f'{prefix}: {name} · {self.effort or "Pi reasoning"}'
 
 
 def selection():
     # Reuse only the Skill model settings, never the folder or a question template.
     prefs, _ = read_preferences()
     if prefs.model_key and prefs.effort:
-        return Selection(*prefs.model_key, prefs.effort, inherited=False, skill=True)
+        return Selection(*prefs.model_key, prefs.effort, inherited=False)
     local = _read_pi_settings(PROJECT_PI_SETTINGS_PATH)
     inherited = not prefs.model_key and 'defaultProvider' not in local and 'defaultModel' not in local
     defaults = _read_pi_settings(global_path()) if inherited or 'defaultThinkingLevel' not in local else {}
@@ -81,7 +74,7 @@ def selection():
     if ((provider is not None or model is not None) and not all(isinstance(s, str) and s.strip() for s in (provider, model))
             or effort is not None and effort not in LEVELS):
         raise ValueError('Incomplete Agent selection.')
-    return Selection(provider, model, effort, inherited, skill=bool(prefs.model_key))
+    return Selection(provider, model, effort, inherited)
 
 
 def node_path():
