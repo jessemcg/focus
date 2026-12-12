@@ -121,7 +121,7 @@ def run_variant(tmp_path, env, variant, scenario):
             assert canary not in raw
         start, end = map(json.loads, raw.splitlines())
         assert start['pi_version'] == end['pi_version'] == '0.99.1'
-        assert end['collector_version'] == '0.3.0'
+        assert end['collector_version'] == '0.4.0'
         assert end['app'] == 'focus' and end['workflow'] == 'record_question'
         assert end['incomplete'] is False
         assert path.stat().st_mode & 0o777 == 0o600

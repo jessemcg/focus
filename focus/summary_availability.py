@@ -11,6 +11,27 @@ import json
 from pathlib import Path
 import re
 
+FAMILIES = {
+    'hearing': (('organized_hearings', 'summarized_hearings', 'consolidated_hearings'),
+                ('summarized_hearings_organized.txt', 'hearing_sum_organized.txt',
+                 'hearings_sum_organized.txt', 'hearing_summary_organized.txt', 'hearing_sum.txt',
+                 'hearings_sum.txt', 'hearing_summary.txt', 'summarized_hearings.txt',
+                 'summarized_hearings_consolidated.txt'), ('hearing',)),
+    'reports': (('organized_reports', 'summarized_reports', 'consolidated_reports'),
+                ('summarized_reports_organized.txt', 'reports_sum_organized.txt',
+                 'report_sum_organized.txt', 'reports_summary_organized.txt', 'reports_sum.txt',
+                 'report_sum.txt', 'reports_summary.txt', 'summarized_reports.txt',
+                 'summarized_reports_consolidated.txt'), ('report',)),
+    'motions': (('summarized_motions',), ('motions_sum.txt', 'motions_summary.txt',
+                                        'summarized_motions.txt'), ('motion',)),
+    'minutes': (('summarized_minutes',), (), ('minute',)),
+}
+
+
+def precedence(name: str) -> int:
+    return 1 if 'organized' in name else 3 if 'consolidated' in name else 2
+
+
 TITLES = {
     "hearing": "Hearings Summary", "reports": "Reports Summary",
     "motions": "Motions Summary", "minutes": "Minutes Summary",
@@ -69,7 +90,7 @@ def discover_summary(root: Path, source: str, manifest_path: Path | None,
             path = Path(raw).expanduser()
             if not path.is_absolute():
                 path = (manifest_path.parent if manifest_path else root) / path
-            tier = 0 if key.startswith("summarized_") else 1 if "organized" in key else 3 if "consolidated" in key else 2
+            tier = 0 if key.startswith("summarized_") else precedence(key)
             paths.append((tier, path))
     directory = root / "summaries"
     try:
@@ -79,8 +100,7 @@ def discover_summary(root: Path, source: str, manifest_path: Path | None,
             if inferred and inferred != source:
                 continue
             if path.name in candidates or any(word in path.name.casefold() for word in keywords):
-                paths.append((1 if "organized" in path.name.casefold() else
-                              3 if "consolidated" in path.name.casefold() else 2, path))
+                paths.append((precedence(path.name.casefold()), path))
     except FileNotFoundError:
         entries = []
     except OSError:
@@ -137,13 +157,18 @@ def inspect_summary(path: Path | None, source: str, *, case_name: str = "") -> S
         return SummaryAvailability(path, "missing")
     except (OSError, UnicodeError):
         return SummaryAvailability(path, "unreadable", ("summary_unreadable",))
+    meta_path = path.with_suffix('.meta.json')
+    return classify_summary(path, source, case_name, data, text,
+                            meta_path.read_bytes if meta_path.exists() else None)
+
+
+def classify_summary(path, source, case_name, data, text, read_metadata):
     if 'recordprep:digest-' in text or '<!-- recordprep-topic-notes ' in text:
         return SummaryAvailability(path, "intermediate", ("digest_not_final",))
     diagnostics = []
-    meta_path = path.with_suffix(".meta.json")
-    if meta_path.exists():
+    if read_metadata:
         try:
-            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            meta = json.loads(read_metadata().decode('utf-8'))
             expected_kind = "hearings" if source == "hearing" else source
             if isinstance(meta, dict) and meta.get('schema_version') == 7:
                 from .profile_artifacts import validate_summary_navigation_metadata

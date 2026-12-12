@@ -1,0 +1,38 @@
+OpenUI Lang: root = Stack([...]) first. One assignment per line; globally unique identifiers, no unused definitions. Double-quoted strings, positional arguments, null for skipped optional arguments, arrays. Short labels. Plain text only. No links, Markdown, pictures, code or actions. Include meaningful local interaction.
+Dag edges are [fromId,toId] pairs; Graph uses GraphEdge. Table tooltip targets are one-based: row:1, col:Name or cell:1.Name. Supply both hint and detail. Use only these signatures:
+Stack(children: component[], direction?: "row" | "column", gap?: "none" | "xs" | "s" | "m" | "l" | "xl", wrap?: boolean)
+Text(text: string, variant?: title|heading|body|muted)
+Card(children: component[], title?: string)
+Metric(label: string, value: string, delta?: string, tone?: "good" | "warn" | "bad" | "neutral", tooltips?: Tooltip[]) Use the metric's own label.
+Table(columns: string[], rows: ((string | number)[])[], tooltips?: Tooltip[], pin?: string[]) Use row:N (1-based), col:<header> or cell:N.<header>.
+BarChart(labels: string[], values: number[], title?: string, unit?: string, tooltips?: Tooltip[]) Use a bar label.
+Callout(text: string, tone?: "info" | "success" | "warn" | "error")
+TabItem(label: string, content: component[])
+Tabs(items: TabItem[])
+DagNode(id: string, label: string, status?: "done" | "running" | "failed" | "pending" | "skipped")
+Dag(nodes: DagNode[], edges: string[][], direction?: "LR" | "TB", title?: string, tooltips?: Tooltip[]) Use a DagNode id.
+GraphNode(id: string, label: string, kind?: "state" | "start" | "end", status?: "done" | "running" | "failed" | "pending" | "skipped")
+GraphEdge(from: string, to: string, label?: string, style?: "solid" | "dashed")
+Graph(nodes: GraphNode[], edges: GraphEdge[], direction?: "LR" | "TB", title?: string, tooltips?: Tooltip[]) Use a GraphNode id, or <fromId>><toId> for an edge (one edge between the pair).
+Entity(name: string, fields: string[])
+Relation(from: string, to: string, kind?: "1:1" | "1:N" | "N:1" | "N:M", label?: string)
+Erd(entities: Entity[], relations: Relation[], title?: string, tooltips?: Tooltip[]) Use an Entity name or entity.column.
+GeoPoint(label: string, lat: number, lon: number, tone?: "good" | "warn" | "bad" | "info" | "neutral")
+GeoMap(points: GeoPoint[], links?: string[][], title?: string, tooltips?: Tooltip[]) Use a GeoPoint label, or A>B for a link.
+FaqItem(question: string, answer: string)
+Faq(items: FaqItem[], firstOpen?: boolean)
+Series(category: string, values: number[])
+LineChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number, tooltips?: Tooltip[]) Use an x label (a category) or series:<name>.
+AreaChart(labels: string[], series: Series[], variant?: "linear" | "natural" | "step", xLabel?: string, yLabel?: string, height?: number, tooltips?: Tooltip[]) Use an x label (a category) or series:<name>.
+PieChart(labels: string[], values: number[], variant?: "pie" | "donut", appearance?: "circular" | "semiCircular", tooltips?: Tooltip[]) Use a slice label.
+RadarChart(labels: string[], series: Series[], tooltips?: Tooltip[]) Use an axis label or series:<name>.
+InfraNode(id: string, label: string, kind?: "client" | "gateway" | "service" | "gpu" | "database" | "storage" | "queue" | "cloud", status?: "up" | "degraded" | "down" | "unknown", detail?: string)
+InfraZone(name: string, nodes: InfraNode[], tone?: "neutral" | "info" | "good" | "warn" | "bad")
+InfraLink(from: string, to: string, label?: string, style?: "solid" | "dashed")
+InfraMap(zones: InfraZone[], links: InfraLink[], title?: string, direction?: "LR" | "TB", tooltips?: Tooltip[]) Use an InfraNode id, zone:<zone name>, or <fromId>><toId> for a link.
+SeqParticipant(id: string, label: string, kind?: "actor" | "service" | "database" | "queue" | "external")
+SeqMessage(from: string, to: string, label: string, style?: "sync" | "async" | "return", id?: string)
+SeqNote(over: string, text: string, to?: string)
+SeqGroup(kind: "alt" | "opt" | "loop" | "par", label: string, steps: (SeqMessage | SeqNote | SeqGroup)[], elseSteps?: (SeqMessage | SeqNote | SeqGroup)[], elseLabel?: string)
+SequenceDiagram(participants: SeqParticipant[], steps: (SeqMessage | SeqNote | SeqGroup)[], title?: string, numbered?: boolean, tooltips?: Tooltip[]) Use a SeqParticipant id or a SeqMessage id (a message needs an id to carry a tooltip).
+Tooltip(target: string, hint?: string, detail?: string)

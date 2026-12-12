@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
 from .answer_tables import table_lines
+from .summary_availability import FAMILIES as _SUMMARY_FAMILIES
 from .record_categories import Category, Classification, PALETTE, heading_category, display_heading
 
 import gi
@@ -112,28 +113,9 @@ FOCUS_PI_SKILL_FILE = (
     FOCUS_PI_PROJECT_DIR / "skills" / FOCUS_PI_SKILL_NAME / "SKILL.md"
 )
 SUMMARY_DIR_NAME = "summaries"
-HEARING_SUMMARY_CANDIDATES = (
-    "summarized_hearings_organized.txt",
-    "hearing_sum_organized.txt",
-    "hearings_sum_organized.txt",
-    "hearing_summary_organized.txt",
-    "hearing_sum.txt",
-    "hearings_sum.txt",
-    "hearing_summary.txt",
-    "summarized_hearings.txt",
-    "summarized_hearings_consolidated.txt",
-)
-REPORTS_SUMMARY_CANDIDATES = (
-    "summarized_reports_organized.txt",
-    "reports_sum_organized.txt",
-    "report_sum_organized.txt",
-    "reports_summary_organized.txt",
-    "reports_sum.txt",
-    "report_sum.txt",
-    "reports_summary.txt",
-    "summarized_reports.txt",
-    "summarized_reports_consolidated.txt",
-)
+HEARING_SUMMARY_MANIFEST_KEYS, HEARING_SUMMARY_CANDIDATES, _ = _SUMMARY_FAMILIES['hearing']
+REPORTS_SUMMARY_MANIFEST_KEYS, REPORTS_SUMMARY_CANDIDATES, _ = _SUMMARY_FAMILIES['reports']
+MOTIONS_SUMMARY_MANIFEST_KEYS, MOTIONS_SUMMARY_CANDIDATES, _ = _SUMMARY_FAMILIES['motions']
 SUMMARY_TEXT_EXTENSIONS = (".txt", ".md")
 # Reserved RecordPrep digest artifacts carry this marker in HTML comments and
 # are intermediate stores, never human-readable final summaries. Recognizing
@@ -144,26 +126,14 @@ RECORDPREP_DIGEST_MARKER = "recordprep:digest-"
 # <kind>_digests_<case>.md/.jsonl/.meta.json, digests_<kind>.md,
 # <kind>_facts_<case>.jsonl/.meta.json, and facts_<kind>.jsonl.
 SUMMARY_EXCLUDED_NAME_TOKENS = frozenset({"digests", "facts"})
-MINUTES_SUMMARY_MANIFEST_KEY = "summarized_minutes"
+MINUTES_SUMMARY_MANIFEST_KEY = _SUMMARY_FAMILIES['minutes'][0][0]
 HEARING_BOUNDARIES_MANIFEST_KEY = "hearing_boundaries"
 REPORT_BOUNDARIES_MANIFEST_KEY = "report_boundaries"
 MINUTES_BOUNDARIES_MANIFEST_KEY = "minutes_boundaries"
-HEARING_SUMMARY_MANIFEST_KEYS = (
-    "organized_hearings",
-    "summarized_hearings",
-    "consolidated_hearings",
-)
-REPORTS_SUMMARY_MANIFEST_KEYS = (
-    "organized_reports",
-    "summarized_reports",
-    "consolidated_reports",
-)
 SUMMARY_SOURCE_MINUTES = "minutes"
 SUMMARY_SOURCE_HEARING = "hearing"
 SUMMARY_SOURCE_REPORTS = "reports"
 SUMMARY_SOURCE_MOTIONS = "motions"
-MOTIONS_SUMMARY_CANDIDATES = ("motions_sum.txt", "motions_summary.txt", "summarized_motions.txt")
-MOTIONS_SUMMARY_MANIFEST_KEYS = ("summarized_motions",)
 SUMMARY_BOOKMARKS_FILENAME = "summary_bookmarks.json"
 
 

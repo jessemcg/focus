@@ -11,7 +11,8 @@ import threading
 from .core import *  # noqa: F401,F403
 from .case_overview import overview_display_markdown, overview_payload
 from .citation_extent import resolve_citation_range
-from .summary_availability import discover_summary, filename_source, inspect_summary
+from .summary_availability import FAMILIES, discover_summary, filename_source, inspect_summary
+from .ui.case_visual import CaseVisual
 from .transcript_reading import Presentation, render_readable, search_layout, search_projection
 from .record_categories import (
     Classification,
@@ -86,7 +87,7 @@ from .ui.settings_navigation import close_settings_before_parent
 
 CASE_TOOL_DESCRIPTIONS = {
     AI_VIEW_AGENT_QA: "Ask record-grounded questions across the original record.",
-    AI_VIEW_CASE_OVERVIEW: "Read the prepared case overview alongside the record.",
+    AI_VIEW_CASE_OVERVIEW: "Read the case overview alongside the record.",
 }
 SUMMARY_SOURCE_DESCRIPTIONS = {
     SUMMARY_SOURCE_HEARING: "Browse prepared hearing summaries; verify material points in the record.",
@@ -134,6 +135,7 @@ class Focus(Adw.Application):
         except Exception:
             pass
         self.connect("activate", self.on_activate)
+        self.connect('shutdown', lambda *_: self._case_visual and self._case_visual.reset())
 
         if input_override is not None:
             self.input_dir = input_override
@@ -305,6 +307,7 @@ class Focus(Adw.Application):
         self._overview_scroller: Gtk.ScrolledWindow | None = None
         self._overview_buffer: Gtk.TextBuffer | None = None
         self._overview_markdown = ""
+        self._case_visual: CaseVisual | None = None
         self._ai_output_scrollers: list[Gtk.ScrolledWindow] = []
         self._ai_panel_resize_tick_id: int | None = None
         self._ai_panel_layout_idle_id: int | None = None
@@ -1180,7 +1183,8 @@ class Focus(Adw.Application):
 
         if self._ai_controls_stack:
             self._ai_controls_stack.add_named(agent_header_controls, AI_VIEW_AGENT_QA)
-            self._ai_controls_stack.add_named(Gtk.Box(), AI_VIEW_CASE_OVERVIEW)
+            self._case_visual = CaseVisual(self)
+            self._ai_controls_stack.add_named(self._case_visual.controls, AI_VIEW_CASE_OVERVIEW)
             self._ai_controls_stack.add_named(summary_row, AI_VIEW_FILE)
             self._ai_controls_stack.set_visible_child_name(AI_VIEW_AGENT_QA)
 
@@ -1615,6 +1619,9 @@ class Focus(Adw.Application):
         if active_view == AI_VIEW_FILE:
             return self._summary_scroller, bool(self._summary_raw.strip())
         if active_view == AI_VIEW_CASE_OVERVIEW:
+            visual = self._case_visual
+            if visual and (visual.showing or not self._overview_markdown):
+                return visual.scroller, visual.available
             return self._overview_scroller, bool(self._overview_markdown)
         if active_view == AI_VIEW_AGENT_QA:
             if self._agent_subview_name != AGENT_SUBVIEW_ANSWER:
@@ -1874,6 +1881,8 @@ class Focus(Adw.Application):
         return self._view_state
 
     def _reset_view_states(self) -> None:
+        if self._case_visual:
+            self._case_visual.reset()
         self._set_case_overview_markdown("")
         if self._ai_active_view == AI_VIEW_CASE_OVERVIEW:
             self._set_ai_view(AI_VIEW_AGENT_QA)
@@ -4789,6 +4798,8 @@ class Focus(Adw.Application):
             record_font_family = _normalize_record_font_family_name(record_font_family_name)
         self._font_size_pt = base
         self._ai_font_size_pt = ai
+        if getattr(self, '_case_visual', None) and self._case_visual.grid:
+            self._case_visual.grid.set_font_size(ai)
         self._table_font_size_pt = table
         self._record_font_family_name = record_font_family
         self._record_font_family_css = _record_font_css_for_name(record_font_family)
@@ -6235,6 +6246,8 @@ class Focus(Adw.Application):
         return False
 
     def app_update_blocked(self) -> str | None:
+        if getattr(self, '_case_visual', None) and self._case_visual.running:
+            return 'Finish making the visual before restarting.'
         if self._agent_terminal_active or self._agent_terminal_pid is not None or self._skill_launch_token is not None:
             return "Finish the Agent session before restarting."
         if self._skill_would_discard_answer() or self._agent_followup_draft or any(
@@ -6251,6 +6264,8 @@ class Focus(Adw.Application):
     def _on_main_window_close_request(self, _window: Adw.ApplicationWindow) -> bool:
         if close_settings_before_parent(self):
             return True
+        if getattr(self, '_case_visual', None):
+            self._case_visual.reset()
         self._cancel_answer_pdf_request()
         self._clear_citation_extent()
         self._minute_order_return = None
@@ -6724,16 +6739,10 @@ class Focus(Adw.Application):
         self._refresh_search_highlighted_button()
 
     def _summary_availability(self, source: str):
-        definitions = {
-            SUMMARY_SOURCE_HEARING: (HEARING_SUMMARY_MANIFEST_KEYS, HEARING_SUMMARY_CANDIDATES, ("hearing",)),
-            SUMMARY_SOURCE_REPORTS: (REPORTS_SUMMARY_MANIFEST_KEYS, REPORTS_SUMMARY_CANDIDATES, ("report",)),
-            SUMMARY_SOURCE_MOTIONS: (MOTIONS_SUMMARY_MANIFEST_KEYS, MOTIONS_SUMMARY_CANDIDATES, ("motion",)),
-            SUMMARY_SOURCE_MINUTES: ((MINUTES_SUMMARY_MANIFEST_KEY,), (), ("minute",)),
-        }
         if not hasattr(self, "_summary_availability_cache"):
             self._summary_availability_cache = {}
         return discover_summary(self.input_dir, source, _find_manifest_near_path(self.input_dir),
-                                *definitions[source], cache=self._summary_availability_cache)
+                                *FAMILIES[source], cache=self._summary_availability_cache)
 
     def _refresh_summary_availability(self) -> None:
         for source, button in self._summary_source_buttons.items():
@@ -6769,6 +6778,9 @@ class Focus(Adw.Application):
         # Size the scroller, not the stack page: the page stays visible even
         # when the shared panel sizing code collapses the inactive scroller.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self._case_visual.message)
+        page.append(self._case_visual.notice)
+        page.append(self._case_visual.scroller)
         page.append(scroller)
         return page
 
@@ -6786,7 +6798,7 @@ class Focus(Adw.Application):
         if self._ai_active_view == AI_VIEW_CASE_OVERVIEW:
             self._queue_embedded_ai_panel_height_update(after_render=True)
 
-    def _refresh_case_overview(self) -> bool:
+    def _refresh_case_overview(self, *, full=True) -> bool:
         button = self._ai_view_buttons.get(AI_VIEW_CASE_OVERVIEW)
         if button is None:
             return False
@@ -6794,17 +6806,24 @@ class Focus(Adw.Application):
         available = payload["available"]
         markdown = overview_display_markdown(payload["content"]) if available else ""
         self._set_case_overview_markdown(markdown)
+        if self._case_visual:
+            self._case_visual.refresh(self._record_layout.root, full=full)
+            available = self._case_visual.available
+        self._show_overview_button(available)
+        return available
+
+    def _show_overview_button(self, available: bool) -> None:
+        button = self._ai_view_buttons[AI_VIEW_CASE_OVERVIEW]
         button.set_visible(available)
         parent = button.get_parent()
         if isinstance(parent, Gtk.FlowBoxChild):
             parent.set_visible(available)
         if not available and self._ai_active_view == AI_VIEW_CASE_OVERVIEW:
             self._set_ai_view(AI_VIEW_AGENT_QA)
-        return available
 
     def _on_window_active_changed(self, window, _param) -> None:
         if window.is_active():
-            self._refresh_case_overview()
+            self._refresh_case_overview(full=self._ai_active_view == AI_VIEW_CASE_OVERVIEW)
             self._refresh_summary_availability()
 
     def _open_case_tool_summary(self, source: str) -> None:
@@ -6871,6 +6890,8 @@ class Focus(Adw.Application):
             and self._ai_controls_stack.get_visible_child_name() != target
         ):
             self._ai_controls_stack.set_visible_child_name(target)
+        if target == AI_VIEW_CASE_OVERVIEW and self._case_visual:
+            self._case_visual.update()
         self._sync_ai_view_toggles(target)
         self._refresh_case_tools_status()
         if self._ai_panel_revealer and self._ai_panel_revealer.get_reveal_child():

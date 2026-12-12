@@ -117,7 +117,13 @@ def test_case_tools_overview_presentation_and_refresh(tmp_path, monkeypatch):
         app._load_current()
         overview_button.set_active(True)
         assert app._ai_view_stack.get_visible_child_name() == core.AI_VIEW_CASE_OVERVIEW
-        assert app._ai_controls_stack.get_visible_child().get_first_child() is None
+        visual = app._case_visual
+        assert app._ai_controls_stack.get_visible_child() is visual.controls
+        from time import monotonic
+        until = monotonic() + 3
+        while not visual.usable and monotonic() < until:
+            core.GLib.MainContext.default().iteration(False)
+        assert visual.make.get_visible() and visual.grid is None and not visual.running
         assert app._current_page_number() == 2
 
         view = app._overview_scroller.get_child()
@@ -159,6 +165,13 @@ def test_case_tools_overview_presentation_and_refresh(tmp_path, monkeypatch):
 
         path.write_bytes(b"\xff")
         app._on_window_active_changed(active, None)
+        assert overview_button.get_active() and wrapper.get_visible() and contents() == ''
+        assert app._active_ai_output_scroller() == (visual.scroller, True)
+        summary_path.unlink()
+        app._on_window_active_changed(active, None)
+        until = monotonic() + 3
+        while visual.usable and monotonic() < until:
+            core.GLib.MainContext.default().iteration(False)
         assert app._ai_active_view == core.AI_VIEW_AGENT_QA and agent_button.get_active()
         assert not overview_button.get_visible() and not wrapper.get_visible() and contents() == ""
         path.write_bytes(original)
