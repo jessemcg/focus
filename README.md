@@ -69,8 +69,9 @@ folder icon at the top left and select a RecordPrep case bundle.
 Basic browsing needs a `text_pages/` folder; source-linked AI answers also need
 `artifacts/source_map.json`. Summaries and page images appear when included.
 In **Case Tools → Case Overview**, read the prepared text or choose **Make visual**.
-Only confirming **Make visual** or **Regenerate** sends full completed summaries to
-your Agent provider and may incur charges. The [visual](docs/case-visual.md) saves
+**Make visual** and **Regenerate** immediately send full completed summaries to
+the **Skill model** provider (or Agent Q&A if inherited). Charges may apply.
+The [visual](docs/case-visual.md) saves
 with the case and reopens offline. It’s for orientation only; verify against the source pages.
 
 Hover in the right-hand navigation area to see the hint at its bottom. Scroll to

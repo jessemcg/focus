@@ -44,13 +44,14 @@ class CaseVisual:
         self.text = self._button('Text', lambda: self.choose(False))
         self.visual = self._button('Visual', lambda: self.choose(True))
         self.expand = self._button('Expand', self._expand)
-        self.make = self._button('Make visual', self._confirm)
+        self.make = self._button('Make visual', self._start)
+        self.disclosure = caption()
         self.cancel = self._button('Cancel', self._cancel)
         self.save = self._button('Retry save', lambda: self._start(retry=True))
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_display(self.controls.get_display(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-        self.grid = self.window = self.job = self.dialog = None
+        self.grid = self.window = self.job = None
         self.epoch = self.scan = self.running = 0
         self.reset()
 
@@ -79,9 +80,6 @@ class CaseVisual:
     def reset(self):
         self.epoch += 1
         self.scan += 1
-        if self.dialog:
-            self.dialog.destroy()
-            self.dialog = None
         if self.job:
             self.job.set()
             self.job = None
@@ -201,6 +199,13 @@ class CaseVisual:
                                 (self.cancel, self.job), (self.save, self.retry and not self.job)]:
             button.set_visible(bool(visible))
             button.get_parent().set_visible(bool(visible))
+        disclose = self.make.get_visible() and self.make.get_sensitive()
+        self.disclosure.set_visible(disclose)
+        if disclose:
+            kinds = coverage(self.inputs.coverage)
+            self.disclosure.set_label(
+                f'{self.choice.label} · Sends full summaries. Charges may apply.'
+                + (f'\n{kinds}' if showing or self.app._overview_markdown else ''))
         info = self.feedback or self.error
         if self.saved.damaged and not info:
             info = 'Saved visual damaged.'
@@ -215,35 +220,6 @@ class CaseVisual:
         artifact = self.saved.artifact
         return f"Generated {artifact['generated'][:10]} · {coverage(artifact['coverage'])}"
 
-    def _confirm(self):
-        if self.job or self.running or not self.active or not self.usable or self.blocked or not self.choice or self.dialog:
-            return
-        label = self.make.get_label()
-        dialog = self.dialog = Adw.MessageDialog(transient_for=self.app.win, heading=label + '?', body=(
-            'Send full available summaries to the configured provider. Charges may apply.\n\n'
-            + coverage(self.inputs.coverage) + '\n\nAgent: ' + self.choice.label))
-        dialog.add_response('cancel', 'Cancel')
-        dialog.add_response('make', label)
-        dialog.set_close_response('cancel')
-        dialog.set_default_response('cancel')
-        dialog.set_response_appearance('make', Adw.ResponseAppearance.SUGGESTED)
-        pin = (self.epoch, self.inputs.fingerprint, self.choice, self.saved.revision)
-
-        def respond(_, response):
-            if dialog is not self.dialog:
-                return
-            self.dialog = None
-            dialog.destroy()
-            if response == 'make':
-                if self.inputs and pin == (self.epoch, self.inputs.fingerprint, self.choice, self.saved.revision):
-                    self._start()
-                else:
-                    self.feedback = Status.STALE.value
-                    self.update()
-
-        dialog.connect('response', respond)
-        dialog.present()
-
     def _cancel(self):
         if self.job:
             self.job.set()
@@ -251,7 +227,7 @@ class CaseVisual:
             self.update()
 
     def _start(self, retry=False):
-        if self.job or not self.active:
+        if self.job or self.running or not self.active:
             return
         if retry:
             if not self.retry:
@@ -259,6 +235,8 @@ class CaseVisual:
             inputs, revision, artifact = self.retry
             argv = None
         else:
+            if not self.usable or not self.make.get_sensitive() or not self.disclosure.get_visible():
+                return
             inputs, revision, artifact = self.inputs, self.saved.revision, None
             try:
                 argv = self.app._resolve_agent_command(load_ai_settings().pi_agent_command)

@@ -68,6 +68,7 @@ def scripted(tmp_path, monkeypatch):
     monkeypatch.setenv('HOME', str(tmp_path / 'home'))
     for key in ['XDG_STATE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'PI_RUN_METRICS_ROOT']:
         monkeypatch.setenv(key, str(tmp_path / key))
+    monkeypatch.setenv('FOCUS_CONFIG_DIR', str(tmp_path / 'focus-config'))
     monkeypatch.setattr(run, 'PROJECT_PI_SETTINGS_PATH', tmp_path / 'settings.json')
     (tmp_path / 'summaries').mkdir()
     (tmp_path / 'summaries/reports_sum.txt').write_text('Claim: $70. Disputed: $90. Requested dismissal. '
@@ -117,6 +118,27 @@ def test_no_publication(tmp_path, scripted, item, expect):
     status, *_ = launch(tmp_path, timeout=3 if item == 'delay' else 15)
     assert status.name == expect and len(requests) == 2
     assert not load(tmp_path).revision
+
+
+def test_skill_model_and_effort_precedence(tmp_path, scripted):
+    from focus.research_skills import preferences_path
+    run.PROJECT_PI_SETTINGS_PATH.write_text(json.dumps(dict(defaultProvider='fiction', defaultModel='tiny',
+                                                           defaultThinkingLevel='low')))
+    prefs = preferences_path()
+    prefs.parent.mkdir()
+    skill = dict(folder=str(tmp_path / 'unused-folder'), provider='fiction', model='reasoner')
+    prefs.write_text(json.dumps(skill))
+    assert run.selection().effort == 'low' and run.selection().model == 'reasoner'
+    prefs.write_text(json.dumps(dict(skill, effort='high')))
+    requests, script = scripted
+    script.extend([dict(reference=True), dict(source=SOURCE)])
+    status, saved, _ = launch(tmp_path)
+    assert status == run.Status.DONE
+    assert saved.artifact['model'] == dict(provider='fiction', model='reasoner', effort='high')
+    assert len(requests) == 2 and all(r['model'] == 'reasoner' for r in requests)
+    assert 'unused-folder' not in str(requests)
+    prefs.write_text(json.dumps(dict(folder=skill['folder'])))
+    assert run.selection().model == 'tiny' and run.selection().effort == 'low'
 
 
 def test_explicit_model_context_check(tmp_path, scripted):

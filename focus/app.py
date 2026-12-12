@@ -6287,6 +6287,8 @@ class Focus(Adw.Application):
         return False
 
     def on_research_settings_changed(self) -> None:
+        if getattr(self, '_case_visual', None):
+            self._case_visual.refresh(self._record_layout.root, full=False)
         self._cancel_skill_launch()
         if self._research_skills_picker is not None:
             try:
@@ -6778,6 +6780,7 @@ class Focus(Adw.Application):
         # Size the scroller, not the stack page: the page stays visible even
         # when the shared panel sizing code collapses the inactive scroller.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        page.append(self._case_visual.disclosure)
         page.append(self._case_visual.message)
         page.append(self._case_visual.notice)
         page.append(self._case_visual.scroller)

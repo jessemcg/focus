@@ -28,6 +28,8 @@ def test_overview_transaction(tmp_path, scripted, monkeypatch):
     if not core.Gtk.init_check() or not core.Vte:
         pytest.skip('GTK/VTE required')
     requests, script = scripted
+    from focus.research_skills import SkillPreferences, save_preferences
+    save_preferences(SkillPreferences(str(tmp_path / 'skills'), ('fiction', 'reasoner'), 'high'), 'missing')
     monkeypatch.setattr(module, 'APPLICATION_ID', 'com.mcglaw.Focus.VisualSynthetic')
     (tmp_path / 'text_pages').mkdir()
     (tmp_path / 'text_pages/0001.txt').write_text('Fictional record page.')
@@ -47,9 +49,10 @@ def test_overview_transaction(tmp_path, scripted, monkeypatch):
         wait(lambda: v.active and v.make.get_mapped())
 
     def authorize():
+        assert v.disclosure.get_visible() and 'Charges may apply' in v.disclosure.get_label()
+        assert 'Skill model: fiction/reasoner · high' in v.disclosure.get_label()
+        assert 'missing' in v.disclosure.get_label() + v.status.get_label()
         v.make.emit('clicked')
-        assert 'fiction/fixture' in v.dialog.get_body() and 'missing' in v.dialog.get_body()
-        v.dialog.response('make')
         assert v.running and app.app_update_blocked()
 
     def drawn():
@@ -71,6 +74,7 @@ def test_overview_transaction(tmp_path, scripted, monkeypatch):
         wait(lambda: not v.running)
         assert not v.active and not v.grid and v.saved.artifact, v.feedback
         assert app._agent_question_entry.get_text() == 'Unsent draft'
+        assert v.saved.artifact['model']['model'] == 'reasoner'
         open_view()
         wait(drawn)
         grid = v.grid

@@ -16,6 +16,7 @@ from ._model_schema import global_path, LEVELS
 from .case_visual_inputs import directory, read_file, snapshot, unique_object
 from .case_visual_store import load, make_artifact, publish
 from .pi_runtime import PROJECT_PI_SETTINGS_PATH, _read_pi_settings, _pi_process_environment
+from .research_skills import read_preferences
 from .visual_viewer import RESOURCES, Viewer, viewer_ready
 
 PROJECT = RESOURCES.parents[1]
@@ -37,8 +38,8 @@ class Status(Enum):
     CANCEL = 'Cancelled.'
     STALE = 'Inputs or settings changed. Reopen Case Overview.'
     VIEWER = 'Check the local viewer (Node 22+, VTE and libseccomp).'
-    MODEL = 'Check the Pi command and Agent model in Settings.'
-    CONTEXT = 'Full summaries may not fit. Choose a larger-context Agent model.'
+    MODEL = 'Check the Pi command, Skill model and reasoning in Settings → Agent.'
+    CONTEXT = 'Full summaries may not fit. Choose a larger-context Skill model.'
     LENGTH = 'Incomplete visual. Choose a model with more output capacity.'
     PROVIDER = 'Provider failed. Check Pi access and model context capacity.'
     INVALID = 'No valid interactive visual returned.'
@@ -57,24 +58,30 @@ class Selection:
     model: str | None
     effort: str | None
     inherited: bool
+    skill: bool = False
 
     @property
     def label(self):
         name = f'{self.provider}/{self.model}' if self.provider else 'Pi default'
-        return ('Inherited: ' if self.inherited else '') + name + ' · ' + (self.effort or 'Pi reasoning')
+        prefix = 'Skill model' if self.skill else 'Inherited Pi' if self.inherited else 'Agent Q&A'
+        return f'{prefix}: {name} · {self.effort or "Pi reasoning"}'
 
 
 def selection():
+    # Reuse only the Skill model settings, never the folder or a question template.
+    prefs, _ = read_preferences()
+    if prefs.model_key and prefs.effort:
+        return Selection(*prefs.model_key, prefs.effort, inherited=False, skill=True)
     local = _read_pi_settings(PROJECT_PI_SETTINGS_PATH)
-    inherited = 'defaultProvider' not in local and 'defaultModel' not in local
+    inherited = not prefs.model_key and 'defaultProvider' not in local and 'defaultModel' not in local
     defaults = _read_pi_settings(global_path()) if inherited or 'defaultThinkingLevel' not in local else {}
     config = defaults if inherited else local
-    provider, model = config.get('defaultProvider'), config.get('defaultModel')
+    provider, model = prefs.model_key or (config.get('defaultProvider'), config.get('defaultModel'))
     effort = local.get('defaultThinkingLevel', defaults.get('defaultThinkingLevel'))
     if ((provider is not None or model is not None) and not all(isinstance(s, str) and s.strip() for s in (provider, model))
             or effort is not None and effort not in LEVELS):
         raise ValueError('Incomplete Agent selection.')
-    return Selection(provider, model, effort, inherited)
+    return Selection(provider, model, effort, inherited, skill=bool(prefs.model_key))
 
 
 def node_path():
