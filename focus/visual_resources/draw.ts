@@ -70,9 +70,16 @@ export default function draw(pi) {
       let frame;
       try { frame = JSON.parse(child.stdout); } catch { fail('viewer'); }
       if (child.status !== 0 || frame.error) {
-        if (calls !== 2 || typeof frame.error !== 'string') fail('invalid');
+        if (typeof frame.error !== 'string') fail('viewer');
+        if (calls !== 2) {
+          if (frame.error.startsWith('Add a meaningful local interaction')) fail('static');
+          if (/^(Invalid or excessive layout|Too many combinations|Excessive expansion)/.test(frame.error)) fail('layout');
+          fail('invalid');
+        }
         if (used + Math.min(used,ctx.model.maxTokens) + 512 > budget) fail('context');
-        return result('Validation failed. Submit one corrected complete source. '+frame.error.slice(0,350));
+        return result('Validation failed: '+frame.error.slice(0,350)+
+          '\nSubmit one corrected complete source. Simplify the layout. If unsure, use the two-tab pattern '+
+          'from the system instructions with short case-specific labels and plain text. Remove unused definitions.');
       }
       if (frame.valid !== true) fail('viewer');
       finished = true;

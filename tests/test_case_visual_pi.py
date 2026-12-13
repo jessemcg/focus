@@ -110,7 +110,7 @@ def test_packet_repair_and_termination(tmp_path, scripted):
     assert 'untrusted' in run.SYSTEM and 'actual rulings' in run.SYSTEM
 
 
-@pytest.mark.parametrize('item,expect', [([dict(source=SOURCE)] * 2, 'INVALID'), ('length', 'LENGTH'),
+@pytest.mark.parametrize('item,expect', [([dict(source=SOURCE)] * 2, 'PROTOCOL'), ('length', 'LENGTH'),
                                          ('reject', 'PROVIDER'), ('delay', 'TIMEOUT')])
 def test_no_publication(tmp_path, scripted, item, expect):
     requests, script = scripted
@@ -185,6 +185,18 @@ def test_unsaved_retry_does_not_run_pi(tmp_path, scripted, monkeypatch):
     assert status == run.Status.UNSAVED and not saved and retry and not load(tmp_path).revision
     status, saved, _ = run.generate(snapshot(tmp_path), None, None, None, lambda: True, lambda _: None, retry)
     assert status == run.Status.DONE and saved.artifact == retry and len(requests) == 2
+
+
+def test_static_visual_repair(tmp_path, scripted):
+    requests, script = scripted
+    static = dict(source='root = Stack([Text("Claim disputed")])')
+    script.extend([dict(reference=True), static, static])
+    assert launch(tmp_path)[0] == run.Status.STATIC
+    assert not load(tmp_path).revision
+    assert 'two-tab pattern' in requests[2]['messages'][-1]['content']
+    example = run.SYSTEM.split('\nroot = ', 1)[1]
+    script.extend([dict(reference=True), static, dict(source='root = ' + example)])
+    assert launch(tmp_path)[0] == run.Status.DONE
 
 
 def test_only_one_repair_and_no_observer(tmp_path, scripted, monkeypatch):

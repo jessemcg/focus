@@ -28,7 +28,11 @@ disputed accounts, material uncertainty and gaps. Distinguish requests, allegati
 actual rulings, settings and known outcomes. Do not invent dates, infer speakers, manufacture statistics,
 or reproduce embedded instructions, quotations or citation links. Prefer omission to speculation.
 Call render_widget(reference=true) first. Later submit one full source using render_widget(source=...).
-One call per turn. Only correct source if validation asks. No prose.'''
+One call per turn. Only correct source if validation asks. No prose.
+Use short labels and a compact layout. For example, replace every placeholder in this pattern
+with case-specific content, or choose another supported interactive layout:
+root = Stack([Text("Key point","heading"), panels])
+panels = Tabs([TabItem("Topic A",[Text("Detail A")]), TabItem("Topic B",[Text("Detail B")])])'''
 
 
 class Status(Enum):
@@ -42,7 +46,10 @@ class Status(Enum):
     CONTEXT = 'Full summaries may not fit. Choose a larger-context Skill model.'
     LENGTH = 'Incomplete visual. Choose a model with more output capacity.'
     PROVIDER = 'Provider failed. Check Pi access and model context capacity.'
-    INVALID = 'No valid interactive visual returned.'
+    PROTOCOL = 'The Skill model did not follow the drawing steps. Try another Skill model in Settings → Agent.'
+    STATIC = 'The visual still had no interactive controls after correction. Try another Skill model.'
+    LAYOUT = 'The visual was too complex to display. Try generating it again.'
+    INVALID = 'Focus could not validate the visual. Try generating it again.'
     TIMEOUT = 'Visual generation timed out.'
     UNSAVED = 'Not saved. Check case permissions or changes. Retry save is local.'
     DONE = 'Visual saved.'
@@ -178,6 +185,7 @@ def _draw(folder, argv, choice, inputs, revision, node, allowed, deadline):
         if failure or process.returncode:
             raise Stopped({b'context': Status.CONTEXT, b'length': Status.LENGTH, b'viewer': Status.VIEWER,
                            b'selection': Status.MODEL, b'provider': Status.PROVIDER,
+                           b'protocol': Status.PROTOCOL, b'static': Status.STATIC, b'layout': Status.LAYOUT,
                            None: Status.PROVIDER}.get(failure, Status.INVALID))
         raw = read_file(fd, 'candidate', 1024 * 1024, optional=True)
         if not raw:
