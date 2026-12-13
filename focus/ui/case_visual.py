@@ -35,7 +35,11 @@ class CaseVisual:
         app._ai_output_scrollers.append(self.scroller)
         self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.scroller.set_child(self.content)
+        self.notice = Gtk.Box(spacing=6)
+        self.spinner = Gtk.Spinner(valign=Gtk.Align.CENTER, visible=False)
         self.message = caption()
+        self.notice.append(self.spinner)
+        self.notice.append(self.message)
         self.message.set_accessible_role(Gtk.AccessibleRole.STATUS)
         self.status = caption()
         self.content.append(self.status)
@@ -202,6 +206,10 @@ class CaseVisual:
             info = Status.VIEWER.value
         self.message.set_label(info)
         self.message.set_visible(bool(info))
+        working = self.job is not None
+        self.spinner.set_visible(working)
+        self.spinner.set_spinning(working)
+        self.notice.set_visible(working or bool(info))
         if self.active:
             self.app._queue_embedded_ai_panel_height_update(after_render=True)
 

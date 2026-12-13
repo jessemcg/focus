@@ -6789,7 +6789,7 @@ class Focus(Adw.Application):
         # Size the scroller, not the stack page: the page stays visible even
         # when the shared panel sizing code collapses the inactive scroller.
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        page.append(self._case_visual.message)
+        page.append(self._case_visual.notice)
         page.append(self._case_visual.scroller)
         page.append(scroller)
         return page

@@ -57,6 +57,7 @@ def test_overview_transaction(tmp_path, scripted, monkeypatch):
         assert not any(word in v.message.get_label() for word in ('fiction/', 'Charges', 'Sends'))
         v.make.emit('clicked')
         assert v.running and app.app_update_blocked()
+        assert v.spinner.get_spinning() and v.spinner.get_mapped()
 
     def drawn():
         return (v.grid and v.grid.painted and not v.grid.waiting and v.grid.frame.width == v.grid._width()
@@ -70,12 +71,14 @@ def test_overview_transaction(tmp_path, scripted, monkeypatch):
         wait(lambda: len(requests) == 1)
         v.cancel.emit('clicked')
         wait(lambda: not v.running)
+        assert not v.spinner.get_spinning() and not v.spinner.get_visible()
         assert not load(tmp_path).artifact
         app._agent_question_entry.set_text('Unsent draft')
         authorize()
         app._set_ai_view(core.AI_VIEW_AGENT_QA)
         wait(lambda: not v.running)
         assert not v.active and not v.grid and v.saved.artifact, v.feedback
+        assert not v.spinner.get_spinning() and not v.spinner.get_visible()
         assert app._agent_question_entry.get_text() == 'Unsent draft'
         assert v.saved.artifact['model']['model'] == 'reasoner'
         open_view()
