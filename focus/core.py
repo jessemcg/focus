@@ -1523,6 +1523,10 @@ class FocusSidebarItem(GObject.GObject):
 def category_css(*, dark: bool, high_contrast: bool) -> str:
     """Appearance only: no text tags, overlays, or model rebuilds."""
     css = """
+    .answer-source { font-size: 0.85em; font-weight: bold; min-height: 0;
+      min-width: 0; padding: 1px 4px; margin-left: 3px; border-radius: 5px; }
+    button.answer-source:focus-visible {
+      outline: 2px solid @window_fg_color; outline-offset: -2px; }
     .focus-category-surface { border-left: 4px solid transparent; }
     .focus-sidebar-row { border-left: 3px solid transparent; }
     .focus-sidebar-row .focus-sidebar-title { color: @window_fg_color; }
@@ -1539,11 +1543,13 @@ def category_css(*, dark: bool, high_contrast: bool) -> str:
         chrome = chrome_dark if dark else light
         if high_contrast:
             css += f"""
+            button.answer-source.{name} {{ color: @window_fg_color; border: 1px solid currentColor; }}
             .focus-category-surface.{name} {{ border-left-color: #242424; }}
             .focus-sidebar-row.{name} {{ border-left-color: @window_fg_color; }}
             """
             continue
         css += f"""
+        button.answer-source.{name} {{ color: {chrome}; background-color: alpha({chrome}, 0.10); }}
         .focus-category-surface.{name}, .focus-category-surface.{name} > viewport {{
           background-color: mix(white, {light}, 0.10); }}
         .focus-category-surface.{name} {{ border-left-color: {light}; }}

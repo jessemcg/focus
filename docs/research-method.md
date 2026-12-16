@@ -69,6 +69,16 @@ advisory and never blocks, changes, or retries an answer. Historical saved warni
 remain readable unchanged. Concise titles/subtitles and early useful submission are
 non-blocking presentation guidance, not formatting-repair loops or research budgets.
 
+## Quotation badges
+
+Click quoted words for ordinary record-wide Find, including previous/next. Click a badge to open and highlight the earliest checked passage of that type. A multiplier counts distinct physical documents, not occurrences, pages or motion packets. Badges show where wording occurs, not who said it or which source the Agent relied on. For oral wording, check the speaker and context in the hearing transcript; minutes are a written account.
+
+Focus scans original text pages locally on display, including for older saved answers. It looks for continuous whole words, allowing typography, case, spacing, pipes and confirmed transcript gutters to vary. Unlike Find, it will not skip substantive numbers or join arbitrarily spaced letters. OCR errors and unrecognized headers or footers can prevent verification. **Unverified** means no strict match was confirmed, not that the words are absent. **Unclassified** means matching wording lacks an unambiguous category.
+
+Find and badges can match a phrase split between two consecutive pages of the same confirmed physical document. Focus can ignore a standalone page label matching the source metadata at the break. A split match counts once and opens at the beginning. Turn the page normally to see the rest highlighted. Browsing away and back restores highlights without jumping to the match. A new search or quotation replaces the highlights; clearing Find, reloading the record or detecting changed highlighted text clears them.
+
+Recorded calendar dates sort before undated matches, then file page and position break ties. Hover or focus a badge for details, including incomplete coverage or dates. With unchecked pages, destinations are earliest among checked matches only and totals are withheld. Changed sources require fresh verification. Badges are not part of copied text, saved Markdown or PDFs. Restart Focus and start a fresh Agent session for the spoken-versus-written guidance; saved prose is not regenerated.
+
 ## Runtime integrity
 
 `research_runtime.py` owns `ResearchPin.capture(case_root)`, compilation and private

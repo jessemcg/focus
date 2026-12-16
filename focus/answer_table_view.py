@@ -11,6 +11,8 @@ def text_iter_at_point(view: Gtk.TextView, x: float, y: float) -> Gtk.TextIter |
     """Hit-test selectable child cells before the underlying paragraph anchor."""
     picked = view.pick(x, y, Gtk.PickFlags.DEFAULT)
     while picked is not None and picked != view:
+        if picked.has_css_class('answer-source'):
+            return None
         if isinstance(picked, Gtk.TextView) and picked.has_css_class('answer-table-cell'):
             point = view.translate_coordinates(picked, x, y)
             if point is None:
@@ -24,20 +26,24 @@ def text_iter_at_point(view: Gtk.TextView, x: float, y: float) -> Gtk.TextIter |
 
 
 def install_tables(view: Gtk.TextView, spans: Iterable[tuple[int, int, str]],
-                   selection_changed: Callable[[], None]) -> None:
+                   selection_changed: Callable[[], None]) -> list[tuple[int, int, Gtk.TextView, int]]:
+    """Return source ranges and their visible cell and local start offset."""
+    fragments = []
     if view is None:
-        return
+        return fragments
     # Leave oversized tables as ordinary linked answer text rather than creating
     # unbounded GTK widgets on the main loop from model-supplied Markdown.
     remaining_cells = 512
     for layout in table_layouts(spans):
         count = sum(map(len, layout.rows))
         if count <= remaining_cells:
-            _attach(view, layout, selection_changed)
+            _attach(view, layout, selection_changed, fragments)
             remaining_cells -= count
+    return fragments
 
 
-def _attach(view: Gtk.TextView, layout: TableLayout, selection_changed: Callable[[], None]) -> None:
+def _attach(view: Gtk.TextView, layout: TableLayout, selection_changed: Callable[[], None],
+            fragments: list[tuple[int, int, Gtk.TextView, int]]) -> None:
     source = view.get_buffer()
     at = source.get_iter_at_offset
     tags = source.get_tag_table()
@@ -63,12 +69,14 @@ def _attach(view: Gtk.TextView, layout: TableLayout, selection_changed: Callable
         col = 0
         for weight, ranges in zip(weights, row):
             buf = Gtk.TextBuffer(tag_table=tags)
+            local = []
             for a, b in ranges:
                 if a == b:
                     continue
                 if buf.get_char_count():
                     buf.insert(buf.get_end_iter(), ' ')
                 # Copy existing emphasis and the original phrase/page tag identities.
+                local.append((a, b, buf.get_char_count()))
                 buf.insert_range(buf.get_end_iter(), at(a), at(b))
             if r == 0:
                 buf.apply_tag(header, *buf.get_bounds())
@@ -78,6 +86,7 @@ def _attach(view: Gtk.TextView, layout: TableLayout, selection_changed: Callable
             for name in view.get_css_classes():
                 cell.add_css_class(name)
             cell.add_css_class('answer-table-cell')
+            fragments.extend((a, b, cell, start) for a, b, start in local)
             signals.append((buf, buf.connect('notify::has-selection', selected)))
             cell_buffers.add(buf)
             frame = Gtk.Frame()

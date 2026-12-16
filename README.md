@@ -67,7 +67,7 @@ Launch **Focus**, click **Open Case…**, and select a RecordPrep case bundle.
 
 - Browse the record or choose a summary in **Case Tools**.
 - Choose **Case Overview → Make visual** for an [interactive overview](docs/case-visual.md).
-- Ask a question in **Agent Q&A** and follow the citations to the source pages.
+- In **Agent Q&A**, click quoted words to search the record or a badge to open the earliest verified wording match of that type. Badges show matches, not who spoke or which source the Agent used. [Match limits](docs/research-method.md#quotation-badges)
 
 ## License
 

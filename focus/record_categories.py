@@ -157,13 +157,23 @@ def with_toc_fallback(index: dict[int, Classification], toc: Iterable[TocCategor
 def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
                         toc: Iterable[TocCategory] = (), *,
                         require_nonconflicting_body: bool = False) -> dict[int, Classification]:
+    boundaries = {Category.HEARING: _read_json(layout.hearing_boundaries_path),
+                  Category.REPORT: _read_json(layout.report_boundaries_path),
+                  Category.MOTION: _read_json(layout.motion_boundaries_path),
+                  Category.MINUTE_ORDER: _read_json(layout.minutes_boundaries_path)}
+    return classify_pages(file_pages, _read_json(layout.transcript_page_numbers_path),
+                          _read_json(layout.source_map_path), boundaries, toc,
+                          require_nonconflicting_body=require_nonconflicting_body)
+
+
+def classify_pages(file_pages: Iterable[int], transcript: object, source_map: object,
+                   boundaries: dict[Category, object], toc: Iterable[TocCategory] = (), *,
+                   require_nonconflicting_body: bool = True) -> dict[int, Classification]:
     pages = sorted({page for value in file_pages if (page := positive_page(value)) is not None})
     known = set(pages)
     types: list[dict[int, set[Category]]] = [{}, {}]
     identities: dict[int, set[str]] = {}
-    for tier, (path, key) in enumerate(((layout.transcript_page_numbers_path, "entries"),
-                                      (layout.source_map_path, "pages"))):
-        data = _read_json(path)
+    for tier, (data, key) in enumerate(((transcript, "entries"), (source_map, "pages"))):
         series = {}
         if isinstance(data, dict):
             for row in _page_rows(data, "citation_series") + _page_rows(data, "sequences"):
@@ -189,11 +199,8 @@ def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
                 values.add(prefix)
             types[tier].setdefault(page, set()).add(PAGE_TYPES.get(token, Category.UNKNOWN))
     ranges: dict[int, set[Category]] = {}
-    for category, path in ((Category.HEARING, layout.hearing_boundaries_path),
-                           (Category.REPORT, layout.report_boundaries_path),
-                           (Category.MOTION, layout.motion_boundaries_path),
-                           (Category.MINUTE_ORDER, layout.minutes_boundaries_path)):
-        for start, end in parse_ranges(_read_json(path)):
+    for category, rows in boundaries.items():
+        for start, end in parse_ranges(rows):
             for page in pages[bisect.bisect_left(pages, start):bisect.bisect_right(pages, end)]:
                 ranges.setdefault(page, set()).add(category)
     index = {}

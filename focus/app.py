@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from contextlib import suppress
 from datetime import datetime, timezone
+from functools import partial
 from hashlib import sha256
 from pathlib import Path
 import queue
@@ -56,6 +57,8 @@ from .agent_followup import (
 )
 from .answer_metadata import parse_answer_metadata
 from .answer_table_view import install_tables, text_iter_at_point
+from .answer_badges import AnswerBadges, display_offset, logical_offset
+from .answer_sources import Inventory, Source, document_sources, passage_bounds, same_document
 from .answer_pdf_preview import StagedAnswerPDF, stage_answer_pdf
 from .pi_runtime import PROJECT_PI_SETTINGS_PATH, PiRuntimeError, available_pi_models
 from .research_runtime import ResearchPin, stage_research_resources
@@ -212,7 +215,11 @@ class Focus(Adw.Application):
         self._grep_phrase_raw: str | None = None
         self._grep_regex: re.Pattern[str] | None = None
         self._grep_active = False
+        # Only occurrence starts belong to Find navigation. Display ranges also
+        # include continuations and individually activated source passages.
         self._grep_hits: dict[int, list[tuple[int, int]]] = {}
+        self._record_highlights: dict[int, list[tuple[int, int]]] = {}
+        self._highlight_digests: dict[int, bytes] = {}
         self._matching_pages: list[int] = []
         self._matching_lookup: dict[int, int] = {}
         self._grep_match_order: list[tuple[int, int]] = []
@@ -373,6 +380,8 @@ class Focus(Adw.Application):
         self._saved_answers_worker: threading.Thread | None = None
         self._answer_positions = AnswerPositionCache(ANSWER_POSITION_MAX_CAPACITY)
         self._case_generation = 0
+        self._answer_badges = AnswerBadges(self)
+        self.connect('shutdown', lambda *_: self._answer_badges.close())
         self._answer_position_generation = 0
         self._answer_navigation_generation = 0
         self._answer_position_restore_source_id: int | None = None
@@ -451,10 +460,10 @@ class Focus(Adw.Application):
 
     def _scan_pages(self) -> None:
         # A reload may replace the mapping without changing physical page numbers.
+        self._answer_badges.reset()
         self._refresh_case_overview()
         self._clear_citation_extent()
-        self._stop_grep_search_if_running()
-        self._grep_search_generation += 1
+        self._clear_grep_state()
         self._minute_order_return = None
         if self._minute_order_return_button:
             self._minute_order_return_button.set_visible(False)
@@ -488,6 +497,7 @@ class Focus(Adw.Application):
         )
         text_dir = self.text_dir
         if not text_dir.exists():
+            self._sync_agent_answer_buffer()
             return
         for p in text_dir.iterdir():
             if not p.is_file():
@@ -508,6 +518,7 @@ class Focus(Adw.Application):
             if item.category == Category.HEARING and item.status == "classified"
             and item.provenance in {"transcript", "source_map", "boundary"}
         )
+        self._sync_agent_answer_buffer()
 
     def _current_toc_path(self) -> Path:
         return self.toc_path
@@ -2893,6 +2904,8 @@ class Focus(Adw.Application):
             else AGENT_SUBVIEW_SESSION
         )
         if target != AGENT_SUBVIEW_ANSWER and self._agent_subview_name == AGENT_SUBVIEW_ANSWER:
+            if hasattr(self, '_answer_badges'):
+                self._answer_badges.navigation += 1
             self._cancel_answer_pdf_request()
             self._capture_agent_answer_position()
         self._agent_subview_name = target
@@ -3182,20 +3195,22 @@ class Focus(Adw.Application):
         link_tags.clear()
         link_lookup.clear()
 
+        origins = set() if answer_view is not None else None
         rendered_text, phrase_spans = self._extract_ai_link_spans(
-            text, protected_prefix
+            text, protected_prefix, quote_starts=origins
         )
         summary_match_text = rendered_text
         rendered_text, page_spans, phrase_to_page_map = self._extract_markdown_page_link_spans(
             rendered_text, protected_prefix
         )
-        mapped_phrase_spans: list[tuple[int, int, str]] = []
+        mapped_phrase_spans = []
+        quotes = []
         for start, end, phrase in phrase_spans:
             mapped_start = self._map_markdown_offset(start, phrase_to_page_map)
             mapped_end = self._map_markdown_offset(end, phrase_to_page_map)
             if mapped_end <= mapped_start:
                 continue
-            mapped_phrase_spans.append((mapped_start, mapped_end, phrase))
+            mapped_phrase_spans.append((mapped_start, mapped_end, phrase, bool(origins and start in origins)))
 
         rendered_text, markdown_spans, orig_to_clean = _render_markdown_text(
             rendered_text, answer_tables=answer_view is not None
@@ -3222,7 +3237,7 @@ class Focus(Adw.Application):
                 if state.buffer is buffer:
                     quote_color = self._resolve_ai_quote_color(state.view)
                     break
-        for start, end, phrase in mapped_phrase_spans:
+        for start, end, phrase, quoted in mapped_phrase_spans:
             if end <= start:
                 continue
             start = self._map_markdown_offset(start, orig_to_clean)
@@ -3237,6 +3252,8 @@ class Focus(Adw.Application):
                 underline=Pango.Underline.NONE,
                 weight=Pango.Weight.MEDIUM,
             )
+            if quoted:
+                quotes.append((end, phrase))
             link_lookup[tag] = ("phrase", phrase)
             buffer.apply_tag(tag, start_iter, end_iter)
             link_tags.append(tag)
@@ -3265,7 +3282,8 @@ class Focus(Adw.Application):
             buffer.apply_tag(tag, start_iter, end_iter)
             link_tags.append(tag)
         if answer_view is not None:
-            install_tables(answer_view, markdown_spans, self._on_search_selection_changed)
+            fragments = install_tables(answer_view, markdown_spans, self._on_search_selection_changed)
+            self._answer_badges.render(answer_view, quotes, fragments, rendered_text)
         if scroller:
             scroller.queue_resize()
 
@@ -3358,6 +3376,12 @@ class Focus(Adw.Application):
             if loaded != content:
                 raise ValueError('Displayed source changed.')
             a,b = destination.display_start,destination.display_end
+            self._clear_grep_state()
+            self._grep_phrase_raw = None
+            self._set_grep_entry_text('')
+            self._record_highlights[destination.file_page] = [(a, b)]
+            self._highlight_digests[destination.file_page] = sha256(content.encode()).digest()
+            self._update_grep_hit_navigation()
             display, highlights = self._render_page_display(destination.file_page, content, [(a,b)])
             literal = destination.file_page in self._reading_pages
             self._set_text(display, highlights, literal=literal)
@@ -3574,6 +3598,7 @@ class Focus(Adw.Application):
         self,
         text: str,
         protected_prefix: int = 0,
+        *, quote_starts: set[int] | None = None,
     ) -> tuple[str, list[tuple[int, int, str]]]:
         spans: list[tuple[int, int, str]] = []
         parts: list[str] = []
@@ -3602,6 +3627,10 @@ class Focus(Adw.Application):
             if phrase:
                 link_phrase, trailing = split_link_phrase(phrase)
                 if link_phrase:
+                    if quote_starts is not None and (match.group(3) is None or
+                            phrase.startswith('“') and phrase.endswith('”') or
+                            phrase.startswith('"') and phrase.endswith('"')):
+                        quote_starts.add(offset)
                     parts.append(link_phrase)
                     spans.append((offset, offset + len(link_phrase), link_phrase))
                     offset += len(link_phrase)
@@ -4558,8 +4587,6 @@ class Focus(Adw.Application):
             self._transient_toast(f"Page {page_num:04d} not available")
             return
         self.current_index = idx
-        if self._grep_active or self._grep_search_thread:
-            self._clear_grep_state()
         self._load_current()
 
     def _image_path_for_page(self, page: int) -> Path:
@@ -5126,7 +5153,7 @@ class Focus(Adw.Application):
         if selection:
             a, b = (it.get_offset() for it in selection)
             source_selection = old.mapping.source_span(a, b) if old and old.diagnostic == "readable" else (a, b)
-        self._load_current(scroll_to_hit=anchor is None)
+        self._load_current()
         if self._reading_snapshot is None or source != self._page_cache.get(page):
             return
         if source_selection is not None:
@@ -5136,7 +5163,21 @@ class Focus(Adw.Application):
             buffer.select_range(buffer.get_iter_at_offset(a), buffer.get_iter_at_offset(b))
         self._restore_record_viewport(page, anchor)
 
-    def _load_current(self, *, verified_text: str | None = None, scroll_to_hit: bool = True) -> None:
+    def _open_answer_passage(self, page: int, verified: dict[int, tuple[str, tuple[int, int]]]) -> None:
+        self._clear_grep_state()
+        self._grep_phrase_raw = None
+        self._set_grep_entry_text('')
+        self._set_show_image(False, silent=True)
+        self.current_index = self.pages.index(page)
+        for number, (text, span) in verified.items():
+            self._record_highlights[number] = [span]
+            self._highlight_digests[number] = sha256(text.encode()).digest()
+        self._load_current(verified_text=verified[page][0], reveal_passage=True)
+
+    def _load_current(self, *, verified_text: str | None = None, scroll_to_hit: bool = False,
+                      reveal_passage: bool = False) -> None:
+        if hasattr(self, '_answer_badges'):
+            self._answer_badges.navigation += 1
         self._refresh_category_appearance()
         if not self.pages:
             self._reading_presentation = None
@@ -5156,6 +5197,8 @@ class Focus(Adw.Application):
             self._reading_snapshot = None
             if self._reading_status:
                 self._reading_status.set_visible(False)
+            if page in self._record_highlights:
+                self._clear_grep_state()
             display_text, highlight_spans = f"Missing file for page {page:04d}", None
             self._set_text(display_text, highlight_spans)
             self._clear_image_preview()
@@ -5168,7 +5211,6 @@ class Focus(Adw.Application):
             snapshot = (page, stat.st_ino, stat.st_mtime_ns, stat.st_size)
         except OSError:
             snapshot = (page, None)
-        previous_content = self._page_cache.get(page)
         if snapshot != self._reading_snapshot:
             self._page_cache.pop(page, None)
             self._page_search_cache.pop(page, None)
@@ -5178,10 +5220,10 @@ class Focus(Adw.Application):
             content, _, _ = self._read_page_text(page)
         else:
             content, _, _ = self._cache_page_text(page, verified_text)
-        if previous_content is not None and previous_content != content:
+        expected = self._highlight_digests.get(page)
+        if expected is not None and sha256(content.encode()).digest() != expected:
             self._clear_grep_state()
-            self._grep_search_generation += 1
-        highlights = self._grep_hits.get(page)
+        highlights = self._record_highlights.get(page)
         display_text, highlight_spans = self._render_page_display(page, content, highlights)
         self._set_text(display_text, highlight_spans, literal=page in self._reading_pages)
         self._load_image_preview_for_page(page)
@@ -5194,11 +5236,25 @@ class Focus(Adw.Application):
             self._show_image_update_visible()
         self._update_header()
         self._sync_sidebar_active_page(scroll=True)
-        if scroll_to_hit and self._grep_hits.get(page):
+        if reveal_passage and highlight_spans:
+            offset = highlight_spans[0][0]
+            if page not in self._reading_pages:
+                offset = self._map_markdown_offset(offset, _render_markdown_text(display_text)[2])
+            generation = self._answer_badges.navigation
+
+            def reveal() -> bool:
+                if generation == self._answer_badges.navigation:
+                    self._scroll_current_record_offset(page, snapshot, offset)
+                return False
+            GLib.idle_add(reveal)
+        elif scroll_to_hit and self._grep_hits.get(page):
             self._scroll_to_current_grep_match()
 
     def _clear_grep_state(self) -> None:
+        self._grep_search_generation += 1
         self._stop_grep_search_if_running()
+        self._record_highlights.clear()
+        self._highlight_digests.clear()
         self._grep_regex = None
         self._grep_active = False
         self._grep_hits.clear()
@@ -5219,23 +5275,16 @@ class Focus(Adw.Application):
         self._grep_search_cancel_event = None
 
     def _apply_grep(self, phrase: str) -> None:
-        self._stop_grep_search_if_running()
+        self._clear_grep_state()
         phrase = phrase.strip()
         if phrase:
             self._set_show_image(False, silent=True)
         if not phrase:
             self._grep_phrase_raw = None
-            self._clear_grep_state()
             self._load_current()
             return
 
         self._grep_phrase_raw = phrase
-        self._grep_hits.clear()
-        self._matching_pages.clear()
-        self._matching_lookup.clear()
-        self._grep_match_order = []
-        self._grep_current_match_index = -1
-        self._grep_active = False
         self._update_header()
         try:
             self._grep_regex = re.compile(
@@ -5245,7 +5294,6 @@ class Focus(Adw.Application):
         except re.error as exc:
             self._transient_toast(f"Invalid grep pattern: {exc}")
             return
-        self._grep_search_generation += 1
         generation = self._grep_search_generation
         cancel_event = threading.Event()
         pages = list(self.pages)
@@ -5254,7 +5302,7 @@ class Focus(Adw.Application):
         worker = threading.Thread(
             target=self._grep_search_worker,
             args=(self._grep_regex, generation, cancel_event, pages, page_to_path,
-                  self._reading_pages),
+                  self._reading_pages, self._record_layout if len(preprocess_phrase(phrase).split()) > 1 else None),
             daemon=True,
         )
         self._grep_search_cancel_event = cancel_event
@@ -5269,8 +5317,25 @@ class Focus(Adw.Application):
         pages: list[int],
         page_to_path: dict[int, Path],
         reading_pages: frozenset[int] = frozenset(),
+        record_layout: RecordLayout | None = None,
     ) -> None:
         local_hits: dict[int, list[tuple[int, int]]] = {}
+        tails: dict[int, list[tuple[int, int]]] = {}
+        digests: dict[int, bytes] = {}
+        sources = (document_sources(Inventory(record_layout, tuple(page_to_path.items())))
+                   if record_layout else {})
+
+        def mapped_ranges(content, layout, projection, spans):
+            projection_map = None
+            if projection != content:
+                projection, projection_map = search_projection(content, mapped=True, layout=layout)
+            _, offsets = normalize_text_for_search_with_map(projection)
+            for start, end in spans:
+                mapped = self._map_normalized_span_to_original(offsets, start, end, len(projection))
+                if mapped:
+                    yield projection_map.source_span(*mapped) if projection_map else mapped
+
+        previous = None
         for page in pages:
             if cancel_event.is_set():
                 return
@@ -5286,35 +5351,38 @@ class Focus(Adw.Application):
             layout = search_layout(content) if page in reading_pages else None
             projection, _ = search_projection(content, layout=layout) if layout else (content, None)
             normalized = normalize_text_for_search(projection)
-            if not normalized or regex.search(normalized) is None:
-                continue
-
-            # Build the more expensive normalized-to-original map only for a
-            # page that actually matched, then locate and map every hit.
-            projection_map = None
-            if projection != content:
-                projection, projection_map = search_projection(content, mapped=True, layout=layout)
-            normalized, norm_to_orig = normalize_text_for_search_with_map(projection)
-            matches = list(regex.finditer(normalized))
-            mapped_hits: list[tuple[int, int]] = []
-            for match in matches:
-                mapped = self._map_normalized_span_to_original(
-                    norm_to_orig,
-                    match.start(),
-                    match.end(),
-                    len(projection),
-                )
-                if mapped:
-                    if projection_map:
-                        mapped = projection_map.source_span(*mapped)
-                    mapped_hits.append(mapped)
-            if mapped_hits:
-                local_hits[page] = mapped_hits
+            current = (content, layout, projection)
+            source = sources.get(page, Source())
+            if previous and previous[0] == page - 1 and same_document(previous[1], source):
+                _, _, prior, prior_text = previous
+                left_start, left_end = passage_bounds(prior_text, previous[1])
+                skip, right_end = passage_bounds(normalized, source)
+                left = prior_text[left_start:left_end]
+                right = normalized[skip:right_end]
+                seam = len(left)
+                # Find keeps its normal, more tolerant regex. Map each half back
+                # through its own layout, never through a synthetic merged page.
+                for match in regex.finditer(left + '\n' + right):
+                    if not match.start() < seam < match.end() - 1:
+                        continue
+                    first = next(mapped_ranges(*prior, [(left_start + match.start(), left_end)]), None)
+                    last = next(mapped_ranges(*current, [(skip, skip + match.end() - seam - 1)]), None)
+                    if first and last:
+                        local_hits.setdefault(page - 1, []).append(first)
+                        tails[page] = [last]
+                        digests[page - 1] = sha256(prior[0].encode()).digest()
+                        digests[page] = sha256(content.encode()).digest()
+                    break
+            previous = (page, source, current, normalized)
+            spans = [match.span() for match in regex.finditer(normalized)]
+            if spans:
+                local_hits[page] = list(mapped_ranges(*current, spans))
+                digests[page] = sha256(content.encode()).digest()
 
         matching_pages = sorted(local_hits.keys())
 
         GLib.idle_add(
-            self._on_grep_search_finished,
+            partial(self._on_grep_search_finished, tails=tails, digests=digests),
             generation,
             local_hits,
             matching_pages,
@@ -5353,13 +5421,18 @@ class Focus(Adw.Application):
         generation: int,
         grep_hits: dict[int, list[tuple[int, int]]],
         matching_pages: list[int],
+        *, tails: dict[int, list[tuple[int, int]]], digests: dict[int, bytes],
     ) -> bool:
         if generation != self._grep_search_generation:
             return False
 
         self._grep_search_thread = None
         self._grep_search_cancel_event = None
-        self._grep_hits = {page: list(hits) for page, hits in grep_hits.items()}
+        self._grep_hits = grep_hits
+        self._record_highlights = {page: list(hits) for page, hits in grep_hits.items()}
+        for page, spans in tails.items():
+            self._record_highlights.setdefault(page, [])[:0] = spans
+        self._highlight_digests = digests
         self._matching_pages = list(matching_pages)
         self._matching_lookup = {page: idx for idx, page in enumerate(self._matching_pages)}
         self._grep_match_order = build_grep_match_order(self._grep_hits, self._matching_pages)
@@ -5376,7 +5449,7 @@ class Focus(Adw.Application):
         if first_page in self.pages:
             self.current_index = self.pages.index(first_page)
         self._grep_current_match_index = 0
-        self._load_current()
+        self._load_current(scroll_to_hit=True)
         return False
 
     def _on_grep_prev_hit_clicked(self, _button: Gtk.Button) -> None:
@@ -5660,7 +5733,7 @@ class Focus(Adw.Application):
             or self.pages[self.current_index] != target_page
         ):
             self.current_index = self.pages.index(target_page)
-            self._load_current()
+            self._load_current(scroll_to_hit=True)
             return True
         self._update_grep_hit_navigation()
         self._scroll_to_current_grep_match()
@@ -6273,6 +6346,8 @@ class Focus(Adw.Application):
     def _on_main_window_close_request(self, _window: Adw.ApplicationWindow) -> bool:
         if close_settings_before_parent(self):
             return True
+        if hasattr(self, '_answer_badges'):
+            self._answer_badges.reset()
         if getattr(self, '_case_visual', None):
             self._case_visual.reset()
         self._cancel_answer_pdf_request()
@@ -6343,13 +6418,6 @@ class Focus(Adw.Application):
         if not self.text_dir.exists():
             self._transient_toast(f"Text pages directory not found: {self.text_dir}")
         self._grep_phrase_raw = None
-        self._grep_regex = None
-        self._grep_active = False
-        self._grep_hits.clear()
-        self._matching_pages.clear()
-        self._matching_lookup.clear()
-        self._grep_match_order = []
-        self._grep_current_match_index = -1
         self._scan_pages()
         self._refresh_transcript_breakdown_action()
         self._load_toc_from_disk_async()
@@ -6444,8 +6512,6 @@ class Focus(Adw.Application):
         index, content = destination
         self._set_show_image(False, silent=True)
         self.current_index = index
-        if self._grep_active or self._grep_search_thread:
-            self._clear_grep_state()
         self._load_current(verified_text=content)
         if point is not None:
             self._restore_record_viewport(point.file_page, point.viewport)
@@ -6608,10 +6674,11 @@ class Focus(Adw.Application):
     def _on_grep_search_changed(self, entry: Gtk.SearchEntry) -> None:
         if self._grep_entry_sync_guard:
             return
-        applied_phrase = (self._grep_phrase_raw or "").strip()
-        if entry.get_text().strip() == applied_phrase:
+        # Editing a draft is not a new search. Only an explicit clear or
+        # submitting the replacement should retire the previous results.
+        if entry.get_text().strip():
             return
-        if not applied_phrase and not self._grep_active and not self._grep_search_thread:
+        if not self._grep_phrase_raw and not self._grep_active and not self._grep_search_thread:
             return
         self._clear_grep_for_search_entry()
 
@@ -6704,8 +6771,6 @@ class Focus(Adw.Application):
     def _go_by(self, delta: int) -> None:
         if not self.pages:
             return
-        if self._grep_active or self._grep_search_thread:
-            self._clear_grep_state()
         new_index = self.current_index + delta
         new_index = max(0, min(len(self.pages) - 1, new_index))
         if new_index != self.current_index:
@@ -6729,16 +6794,12 @@ class Focus(Adw.Application):
     def _go_first(self) -> None:
         if not self.pages:
             return
-        if self._grep_active or self._grep_search_thread:
-            self._clear_grep_state()
         self.current_index = 0
         self._load_current()
 
     def _go_last(self) -> None:
         if not self.pages:
             return
-        if self._grep_active or self._grep_search_thread:
-            self._clear_grep_state()
         self.current_index = len(self.pages) - 1
         self._load_current()
 
@@ -6878,6 +6939,8 @@ class Focus(Adw.Application):
             target = AI_VIEW_AGENT_QA
         previous = self._ai_active_view
         if previous == AI_VIEW_AGENT_QA and target != AI_VIEW_AGENT_QA:
+            if hasattr(self, '_answer_badges'):
+                self._answer_badges.navigation += 1
             # Capture before the answer scroller is collapsed.
             self._cancel_answer_pdf_request()
             self._capture_agent_answer_position()
@@ -7384,13 +7447,15 @@ class Focus(Adw.Application):
         if view is not None:
             buffer = view.get_buffer()
             if buffer is not None:
-                result = view.get_iter_at_location(0, 0)
+                rect = view.get_visible_rect() if hasattr(view, 'get_visible_rect') else None
+                x, y = (max(rect.x, view.get_left_margin()), rect.y) if rect else (0, 0)
+                result = view.get_iter_at_location(x, y)
                 if isinstance(result, tuple):
                     success, iter_ = result
                 else:
                     success, iter_ = True, result
                 if success and iter_ is not None:
-                    anchor = max(0, int(iter_.get_offset()))
+                    anchor = logical_offset(buffer, max(0, int(iter_.get_offset())))
         if scroller is not None:
             vadj = scroller.get_vadjustment()
             if vadj is not None:
@@ -7411,10 +7476,12 @@ class Focus(Adw.Application):
         return self._capture_text_position(state.view, state.scroller)
 
     def _sync_agent_answer_buffer(self) -> None:
-        """Render the displayed snapshot only when its content actually differs."""
+        """Synchronize content and source links, even across identical saved/live text."""
         snapshot = self._agent_displayed_snapshot
         state = self._ai_outputs.get(AI_VIEW_AGENT_QA)
-        if snapshot is None or state is None or state.raw == snapshot.markdown:
+        badges = getattr(self, '_answer_badges', None)
+        if snapshot is None or state is None or (state.raw == snapshot.markdown and
+                (badges is None or badges.current())):
             return
         state.raw = snapshot.markdown
         self._apply_ai_output_links(snapshot.markdown, state)
@@ -7533,7 +7600,7 @@ class Focus(Adw.Application):
         if buffer is not None and anchor > 1:
             char_count = buffer.get_char_count()
             if char_count > 0:
-                target = min(anchor, char_count - 1)
+                target = min(display_offset(buffer, anchor), char_count - 1)
                 iter_ = buffer.get_iter_at_offset(target)
                 view.scroll_to_iter(iter_, 0.0, True, 0.0, 0.0)
                 applied_anchor = True
@@ -7619,6 +7686,8 @@ class Focus(Adw.Application):
         self._answer_navigation_generation += 1
         self._agent_displayed_is_saved = False
         self._agent_displayed_snapshot = live
+        if hasattr(self, '_answer_badges'):
+            self._answer_badges.reset()
         # The buffer is synchronized lazily when Answer is shown again.
         self._refresh_answer_action_state()
 

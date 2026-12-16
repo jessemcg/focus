@@ -43,6 +43,12 @@ The workflow is text-only. If extracted text cannot establish handwriting, check
 - Omit record labels, citation keys, paths, filenames, page numbers, grep lines, and tool output from the answer.
 - State material uncertainty plainly and never invent a quote or fact.
 
+## Spoken and written evidence
+
+For quotations and paraphrases where the distinction matters, name the source naturally: The court said…, The minutes state…, The report describes…, or The motion requests…. Describe material differences between sources separately.
+
+When asked what the judge actually said, locate the relevant hearing, read the transcript, and verify the speaker and context. Counsel may be speaking even in a hearing about the ruling. A written account does not establish the words spoken. If only minutes are available, identify them and say the oral wording could not be verified in the material examined.
+
 ## Direct quotations from source material
 
 - Select continuous, verbatim source quotations normally containing 6–12 words, usually 8–10, from a source text page you have actually read. Choose the shortest natural phrase that meaningfully distinguishes the relevant action, condition, reason, or disputed assertion and helps the reader locate the passage through Focus's clickable phrase search. Never quote the question or its Research Skill instructions, navigation snippets, overview prose, participant metadata, or generated summaries as source evidence.

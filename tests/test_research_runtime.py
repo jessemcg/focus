@@ -107,7 +107,10 @@ def test_staging_and_actual_helper_share_pin(tmp_path):
     workspace = tmp_path / "workspace"
     workspace.mkdir(mode=0o700)
     staged = runtime.stage_research_resources(pin, workspace)
-    assert (staged / "skills/focus-answer-record-questions/SKILL.md").read_text() == runtime.compile_research().skill
+    skill = (staged / "skills/focus-answer-record-questions/SKILL.md").read_text()
+    assert skill == runtime.compile_research().skill
+    assert 'verify the speaker and context' in skill
+    assert 'oral wording could not be verified' in skill
     for path in staged.rglob("*"):
         assert path.stat().st_mode & 0o077 == 0
     command = [sys.executable, helper.__file__, "--case-root", str(root), "context", "--json"]

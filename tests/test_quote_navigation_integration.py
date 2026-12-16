@@ -104,6 +104,11 @@ def gtk_harness(root,path):
     harness._activate_quotation=lambda identity:Focus._activate_quotation(harness,identity)
     harness._load_quotation_navigation=lambda p:Focus._load_quotation_navigation(harness,p)
     harness._show_page_from_link=lambda page:harness.calls.append(('page',page))
+    harness._clear_grep_state = lambda: None
+    harness._set_grep_entry_text = lambda text: None
+    harness._update_grep_hit_navigation = lambda: None
+    harness._record_highlights = {}
+    harness._highlight_digests = {}
     source=normalize_source_display(FIXTURE['source'])[0]
     harness._read_page_text=lambda page:(source,'',[])
     harness._render_page_display=lambda page,text,highlights:(text,highlights)
@@ -123,6 +128,7 @@ def test_real_gtk_tags_disable_unresolved_and_handler_highlights_exact_later_spa
     assert harness.calls[0] == ('page','12')
     _kind,text,highlights,_literal=harness.calls[1]
     a,b=highlights[0]
+    assert harness._record_highlights == {12: [(a, b)]}
     assert text[a:b] == 'notice before entry'
     assert a > text.lower().index('notice before entry')
     assert not harness.toasts
