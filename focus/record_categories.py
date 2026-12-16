@@ -1,8 +1,9 @@
-"""Read-only, file-page display classification; never used for citations/navigation."""
+"""Read-only file-page classification and hearing metadata for phrase search."""
 from __future__ import annotations
 
 import bisect
 import json
+from collections import defaultdict
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -154,15 +155,80 @@ def with_toc_fallback(index: dict[int, Classification], toc: Iterable[TocCategor
     return result
 
 
-def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
-                        toc: Iterable[TocCategory] = (), *,
-                        require_nonconflicting_body: bool = False) -> dict[int, Classification]:
+@dataclass(frozen=True)
+class HearingPage:
+    span: tuple[int, int]
+    first: bool
+
+
+def hearing_pages(reading_pages: Iterable[int], transcript: object, mapping: object,
+                  boundaries: object) -> dict[int, HearingPage]:
+    """Resolve strict RT pages to one physical hearing, even before map generation."""
+    pages = sorted(reading_pages)
+    if not pages:
+        return {}
+    ranges = defaultdict(list)
+    for row in boundaries if isinstance(boundaries, list) else ():
+        if not isinstance(row, dict):
+            continue
+        start, end = positive_page(row.get('start_page')), positive_page(row.get('end_page'))
+        if start and end and start <= end:
+            for page in pages[bisect.bisect_left(pages, start):bisect.bisect_right(pages, end)]:
+                if len(ranges[page]) < 2:
+                    ranges[page].append((start, end))
+    docs = {}
+    by_span = defaultdict(set)
+    for doc in _page_rows(mapping, 'documents'):
+        key = doc.get('id')
+        if not isinstance(key, str) or not key.strip():
+            continue
+        span = positive_page(doc.get('start_page')), positive_page(doc.get('end_page'))
+        if doc.get('type') == 'hearing' and all(span):
+            by_span[span].add(key)
+            docs[key] = span if key not in docs else None
+        else:
+            docs[key] = None
+    mapped = {}
+    bad = set()
+    for row in _page_rows(mapping, 'pages'):
+        page = positive_page(row.get('file_page'))
+        if page in mapped:
+            bad.add(page)
+        mapped[page] = row
+    starts = {positive_page(row.get('file_page'))
+              for row in _page_rows(transcript, 'entries') + list(mapped.values())
+              if normalize(row.get('page_type')) == 'rt_body_first_page'}
+    result = {}
+    for page in pages:
+        if page in bad or len(ranges[page]) > 1:
+            continue
+        span = ranges[page][0] if ranges[page] else None
+        ids = mapped.get(page, {}).get('document_ids')
+        if ids is not None and ids != []:
+            if not isinstance(ids, list) or len(ids) != 1 or not isinstance(ids[0], str):
+                continue
+            doc = docs.get(ids[0])
+            if not doc or not doc[0] <= page <= doc[1] or (span and span != doc):
+                continue
+            span = doc
+        if not span or len(by_span[span]) > 1:
+            continue
+        result[page] = HearingPage(span, page in starts)
+    return result
+
+
+def load_category_inputs(layout: RecordLayout) -> tuple[object, object, dict[Category, object]]:
     boundaries = {Category.HEARING: _read_json(layout.hearing_boundaries_path),
                   Category.REPORT: _read_json(layout.report_boundaries_path),
                   Category.MOTION: _read_json(layout.motion_boundaries_path),
                   Category.MINUTE_ORDER: _read_json(layout.minutes_boundaries_path)}
-    return classify_pages(file_pages, _read_json(layout.transcript_page_numbers_path),
-                          _read_json(layout.source_map_path), boundaries, toc,
+    return _read_json(layout.transcript_page_numbers_path), _read_json(layout.source_map_path), boundaries
+
+
+def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
+                        toc: Iterable[TocCategory] = (), *,
+                        require_nonconflicting_body: bool = False) -> dict[int, Classification]:
+    return classify_pages(file_pages, *load_category_inputs(layout), toc,
                           require_nonconflicting_body=require_nonconflicting_body)
 
 
@@ -174,21 +240,27 @@ def classify_pages(file_pages: Iterable[int], transcript: object, source_map: ob
     types: list[dict[int, set[Category]]] = [{}, {}]
     identities: dict[int, set[str]] = {}
     for tier, (data, key) in enumerate(((transcript, "entries"), (source_map, "pages"))):
-        series = {}
-        if isinstance(data, dict):
-            for row in _page_rows(data, "citation_series") + _page_rows(data, "sequences"):
-                series[str(row.get("series_id") or row.get("sequence_id") or "")] = row
+        # Never associate an unkeyed page (including synthetic document evidence)
+        # with the last series. Keep conflicting declarations visible.
+        series: dict[tuple[str, str], set[str]] = {}
+        for row in _page_rows(data, "citation_series") + _page_rows(data, "sequences"):
+            key_id = str(row.get("citation_series_id") or row.get("series_id") or "").strip()
+            sequence = str(row.get("sequence_id") or "").strip()
+            identity = normalize(row.get("record_type")).upper()
+            for namespace, identifier in (("series", key_id), ("sequence", sequence)):
+                if identifier and identity in ("RT", "CT"):
+                    series.setdefault((namespace, identifier), set()).add(identity)
         for row in _page_rows(data, key):
             page = positive_page(row.get("file_page"))
             if page not in known:
                 continue
             values = identities.setdefault(page, set())
-            series_row = series.get(str(row.get("citation_series_id") or row.get("series_id")
-                                        or row.get("sequence_id") or ""), {})
-            for raw in (row.get("record_type"), series_row.get("record_type")):
-                identity = normalize(raw).upper()
-                if identity in ("RT", "CT"):
-                    values.add(identity)
+            identity = normalize(row.get("record_type")).upper()
+            if identity in ("RT", "CT"):
+                values.add(identity)
+            for field in ("citation_series_id", "series_id", "sequence_id"):
+                namespace = "sequence" if field == "sequence_id" else "series"
+                values.update(series.get((namespace, str(row.get(field) or "").strip()), ()))
             raw_type = row.get("page_type")
             if raw_type is None or (isinstance(raw_type, str) and not raw_type.strip()):
                 continue

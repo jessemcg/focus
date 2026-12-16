@@ -97,6 +97,49 @@ def test_split_transcript_uses_each_pages_own_gutters(tmp_path):
     assert not resolve(inv, [phrase], Event()).results[phrase].badges
 
 
+def test_hearing_find_and_badge_with_mixed_citation_series(tmp_path, monkeypatch):
+    import re
+    from focus import app
+
+    inv = record(tmp_path)
+    path = inv.layout.source_map_path
+    data = json.loads(path.read_text())
+    data['citation_series'] = [{'citation_series_id': side, 'record_type': side} for side in ('RT', 'CT')]
+    data['citation_series'].append({'record_type': 'CT'})  # Never match unkeyed document evidence.
+    data['documents'][0]['type'] = 'hearing'
+    for row in data['pages'][:2]:
+        row.update(page_type='RT_body', citation_series_id='RT')
+    path.write_text(json.dumps(data))
+    left, right = (p for _, p in inv.pages[:2])
+    left.write_bytes(b'We will return for\r\n')
+    right.write_bytes(b'\r\na review tomorrow.')
+    phrase = 'will return for a review'
+    scan = resolve(inv, [phrase], Event())
+    hit = scan.results[phrase].badges[0].hit
+    verified = revalidate(inv, scan, phrase, hit, Event())
+    assert [t[slice(*s)] for t, s in verified.values()] == ['will return for', 'a review']
+
+    class Find:
+        _read_text_file = app.Focus._read_text_file
+        _map_normalized_span_to_original = app.Focus._map_normalized_span_to_original
+
+        def _on_grep_search_finished(self, generation, hits, pages, *, tails, digests):
+            self.hits, self.tails = hits, tails
+
+    find = Find()
+    monkeypatch.setattr(app.GLib, 'idle_add', lambda fn, *args: fn(*args))
+    regex = re.compile(app.build_pattern(phrase), re.I | re.S)
+    app.Focus._grep_search_worker(find, regex, 1, Event(), [1, 2], dict(inv.pages),
+                                  frozenset({1, 2}), inv.layout)
+    assert left.read_text()[slice(*find.hits[1][0])] == 'will return for'
+    assert right.read_text()[slice(*find.tails[2][0])] == 'a review'
+    original = data['pages'][1]
+    for changes in ({'citation_series_id': 'CT'}, {'page_type': 'RT_body_first_page'}):
+        data['pages'][1] = original | changes
+        path.write_text(json.dumps(data))
+        assert not resolve(inv, [phrase], Event()).results[phrase].badges
+
+
 def test_boundary_count_and_conflicts(tmp_path):
     inv = record(tmp_path)
     path = inv.layout.source_map_path

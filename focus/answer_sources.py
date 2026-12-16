@@ -17,7 +17,7 @@ from .core import (PAGE_RE, RecordLayout, normalize_text_for_search,
 from .profile_artifacts import source_map_profile_metadata
 from .profile_contract import _json
 from .quote_navigation import _read_inside, _relative, normalize_source_display
-from .record_categories import Category, classify_pages, positive_page
+from .record_categories import Category, HearingPage, classify_pages, hearing_pages, positive_page
 from .transcript_reading import search_projection
 
 PAGE_LIMIT = 16 * 1024 * 1024
@@ -39,6 +39,7 @@ class Source:
     when: date | None = None
     title: str = ''
     citation: str = ''
+    hearing: HearingPage | None = None
 
 
 @dataclass(frozen=True)
@@ -164,6 +165,8 @@ def _sources(pages, transcript, mapping, boundaries, paths):
         evidence.append({'file_page': page, 'page_type': 'RT_body' if kind == Category.HEARING
                          else 'CT_' + kind.value})
     strict = classify_pages(pages, transcript, mapping | {'pages': mapping['pages'] + evidence}, boundaries)
+    hearings = hearing_pages((p for p in pages if strict[p].category == Category.HEARING),
+                             transcript, mapping, boundaries[Category.HEARING])
     fallback = defaultdict(list)
     for records in boundaries.values():
         for record in records:
@@ -206,7 +209,7 @@ def _sources(pages, transcript, mapping, boundaries, paths):
         titles = ('title', 'report_name', 'motion_name', 'form_name', 'source_title', 'label')
         title = _label(doc, *titles) or _label(boundary, *titles)
         sources[page] = Source(kind, identity, next(iter(dates)) if len(dates) == 1 else None,
-                               title, _label(row, 'citation_label'))
+                               title, _label(row, 'citation_label'), hearings.get(page))
     return sources
 
 
@@ -336,6 +339,9 @@ def document_sources(inventory: Inventory) -> dict[int, Source]:
 
 
 def same_document(left: Source, right: Source) -> bool:
+    if left.category == Category.HEARING:
+        if not left.hearing or not right.hearing or right.hearing.first or left.hearing.span != right.hearing.span:
+            return False
     return bool(left.identity and left.identity == right.identity and left.category == right.category)
 
 
