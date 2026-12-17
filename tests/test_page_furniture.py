@@ -8,7 +8,7 @@ from focus import app, page_furniture_contract as c
 from focus.answer_sources import Inventory, resolve, revalidate, stale_split
 from focus.core import _resolve_record_layout
 from focus.phrase_search import compile_query
-from furniture_fixture import bundle, agent
+from furniture_fixture import bundle, agent, wrapped_report, wrapped_agent
 
 
 def test_vendored_contract():
@@ -20,8 +20,11 @@ def test_vendored_contract():
 
 
 def prepared(tmp_path, kind, internal=False):
-    bundle(tmp_path, kind)
-    if internal:
+    if internal == 'wrapped':
+        wrapped_report(tmp_path)
+    else:
+        bundle(tmp_path, kind)
+    if internal is True:
         for n in range(1, 4):
             path = tmp_path / 'text_pages' / f'{n:04}.txt'
             path.write_bytes(path.read_bytes().replace(str(80+n).encode(), f'Footer\r\n{n}'.encode()))
@@ -30,8 +33,9 @@ def prepared(tmp_path, kind, internal=False):
     docs, numbers, *_ = c.inventory(read, pages)
     doc, = docs.values()
     tables, hashes, groups = c.materialize(doc, numbers, read)
-    analysis = agent(dict(phase='analysis', groups=groups, breaks=['1', '2']), None, None)
-    if internal:
+    assess = wrapped_agent if internal == 'wrapped' else agent
+    analysis = assess(dict(phase='analysis', groups=groups, breaks=['1', '2']), None, None)
+    if internal is True:
         for gid, group in groups.items():
             if group['edge'] == 'bottom':
                 analysis['groups'][gid] = 'pagination' if group['basis'] == 'report_counter' else 'running_footer'
@@ -41,12 +45,14 @@ def prepared(tmp_path, kind, internal=False):
     data = dict(contract=c.CONTRACT, schema_version=1, generation={'method': c.CONTRACT}, documents=[item])
     if internal:
         data['generation']['report_counters'] = True
+        if internal == 'wrapped':
+            data['generation']['wrapped_blocks'] = True
     layout = _resolve_record_layout(tmp_path)
     inv = Inventory(layout, tuple((n, layout.text_dir / f'{n:04}.txt') for n in pages))
     return inv, data
 
 
-@pytest.mark.parametrize('kind,internal', [(kind, False) for kind in c.KINDS] + [('report', True)])
+@pytest.mark.parametrize('kind,internal', [(kind, False) for kind in c.KINDS] + [('report', True), ('report', 'wrapped')])
 def test_join(tmp_path, kind, internal, monkeypatch):
     inv, data = prepared(tmp_path, kind, internal)
     if internal:

@@ -26,6 +26,29 @@ def bundle(root, kind='report', count=3):
     (root / 'artifacts' / f'{kind}_boundaries.json').write_text(json.dumps([dict(start_page='0001', end_page=f'{count:04}')]))
 
 
+def wrapped_report(root):
+    bundle(root)
+    for n in range(1, 4):
+        header = 'Example   report' if n == 2 else 'Example\r\nreport'
+        footer = 'Report copy 01/01/2020' if n != 2 else 'Report copy\r\n01/01/2020'
+        body = 'Some testimony. We will return for' if n == 1 else 'a 3 review of the entire record.'
+        extra = f'This is synthetic body text specific to file page {n} and not part of its margins.'
+        body = extra + ' ' + body if n == 1 else body + ' ' + extra
+        raw = f'{80+n}\r\n{header}\r\n{body}\r\n{footer}\r\n{n}\r\n'
+        (root / 'text_pages' / f'{n:04}.txt').write_bytes(raw.encode())
+
+
+def wrapped_agent(task, batch, config):
+    result = agent(task, batch, config)
+    if task['phase'] == 'analysis':
+        for gid, group in task['groups'].items():
+            if group['basis'] == 'wrapped':
+                result['groups'][gid] = 'running_header' if group['edge'] == 'top' else 'running_footer'
+            elif group['basis'] == 'report_counter':
+                result['groups'][gid] = 'pagination'
+    return result
+
+
 def agent(task, batch, config):
     breaks = dict.fromkeys(task['breaks'], 'ordinary')
     if task['phase'] == 'analysis':

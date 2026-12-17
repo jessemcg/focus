@@ -256,19 +256,81 @@ def propose(tables, numbered):
     return groups
 
 
+def wrapped_blocks(tables, groups):
+    """Match exact whitespace-folded report blocks, retaining every raw line ID."""
+    owners = {i: gid for gid, group in groups.items() for i in group['instances']}
+    families = defaultdict(list)
+    widths = {}
+    for n, table in tables.items():
+        if len(table) < 2:
+            continue
+        for edge in ('top', 'bottom'):
+            rows = table[:6] if edge == 'top' else table[:-7:-1]
+            first = rows[0]
+            skip = int(groups.get(owners.get(first['id']), {}).get('basis') == 'official' or
+                       (edge == 'bottom' and bool(re.fullmatch(r'\s*[1-9][0-9]{0,4}\s*', first['text']))))
+            block = []
+            for line in rows[skip:]:
+                text = line['text']
+                if (len(text) > 512 or text.strip().isdecimal() or
+                        groups.get(owners.get(line['id']), {}).get('basis') == 'official'):
+                    break
+                normalized = ' '.join(text.split())
+                widths[line['id']] = len(normalized)
+                block.append((line['id'], normalized))
+                ordered = block if edge == 'top' else block[::-1]
+                folded = ' '.join(value for _, value in ordered)
+                if len(folded) > 512:
+                    break
+                if sum(ch.isalpha() for ch in folded) >= 3 and len(block) + skip < len(table):
+                    families[edge, skip, folded].append((n, tuple(i for i, _ in ordered)))
+
+    # Favor the shortest repeated unit. Do not consume a second family or
+    # fragment a pre-existing run on pages outside this exact match.
+    claimed = set()
+    blocks = []
+    for (edge, skip, _), matches in sorted(families.items(), key=lambda item: len(item[0][2])):
+        runs = []
+        for n, ids in matches:
+            if not runs or runs[-1][-1][0] + 1 != n:
+                runs.append([])
+            runs[-1].append((n, ids))
+        for run in runs:
+            if len(run) < 3 or len({tuple(widths[i] for i in ids) for _, ids in run}) < 2:
+                continue
+            ids = [i for _, lines in run for i in lines]
+            if claimed.intersection(ids):
+                continue
+            replaced = {owners[i] for i in ids if i in owners}
+            if any(not set(groups[k]['instances']).issubset(ids) for k in replaced):
+                continue
+            for k in replaced:
+                del groups[k]
+            claimed.update(ids)
+            blocks.append(dict(edge=edge, position=skip, basis='wrapped', instances=ids, page_count=len(run)))
+    # Keep generated IDs dense for the subsequent pagination proposals.
+    if claimed:
+        ordered = list(groups.values()) + blocks
+        groups.clear()
+        groups.update((f'g{j}', group) for j, group in enumerate(ordered))
+
+
 def report_counters(tables, groups):
     """Propose only consecutive, identically formatted runs below a repeated footer."""
     used = {i for group in groups.values() for i in group['instances']}
     anchors = {table[-2]['id']: (n, table[-2], table[-1])
                for n, table in tables.items() if len(table) >= 3}
     for gid, group in list(groups.items()):
-        if (group['edge'], group['position'], group['basis']) != ('bottom', 1, 'repeat'):
+        if (group['edge'], group['position']) != ('bottom', 1) or group['basis'] not in ('repeat', 'wrapped'):
             continue
         runs = []
         for i in group['instances']:
+            if i not in anchors:
+                continue
             n, footer, line = anchors[i]
             match = re.fullmatch(r'(\s*)([1-9][0-9]{0,4})(\s*)', line['text'])
-            if not match or line['id'] in used or sum(ch.isalpha() for ch in footer['text']) < 3:
+            if not match or line['id'] in used or (
+                    group['basis'] == 'repeat' and sum(ch.isalpha() for ch in footer['text']) < 3):
                 continue
             shape = (match[1], int(match[2]) - n, match[3])
             if not runs or runs[-1][-1][:2] != (n-1, shape):
@@ -301,6 +363,7 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
     candidates = {i for g in groups.values() for i in g['instances']}
     require(set(exceptions) <= candidates)
     choices = {}
+    invalid_blocks = set()
     for gid, group in groups.items():
         role = roles[gid]
         require(role in ROLES | {'keep', 'uncertain'})
@@ -308,6 +371,18 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
                 group['edge'] == ('top' if role == 'running_header' else 'bottom'))
         if group['basis'] in ('official', 'report_counter'):
             require(role in {'pagination', 'keep', 'uncertain'})
+        if group['basis'] == 'wrapped':
+            require(role in {'keep', 'uncertain', 'running_' + ('header' if group['edge'] == 'top' else 'footer')})
+            by_page = defaultdict(list)
+            for i in group['instances']:
+                by_page[i.split('l')[0]].append(i)
+            retained = set(exceptions)
+            complete = sum(retained.isdisjoint(ids) for ids in by_page.values())
+            for ids in by_page.values():
+                # A retained component vetoes the entire local block. Still
+                # validate safety receipts for every proposed non-exception.
+                if role in ROLES and (complete < 3 or not retained.isdisjoint(ids)):
+                    invalid_blocks.update(ids)
         for i in group['instances']:
             choices[i] = (gid, 'keep' if i in exceptions else role)
     pages, proposed, invalid = [], set(), set()
@@ -318,6 +393,8 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
         for line in table:
             i = line['id']
             gid, role = choices.get(i, (None, 'keep'))
+            if i in invalid_blocks:
+                invalid.add(n)
             if role not in ROLES:
                 kept.append(line)
                 if role == 'uncertain':
@@ -376,7 +453,7 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
     return dict(**doc, groups=groups, pages=pages, breaks=breaks, analysis=analysis, safety=safety)
 
 
-def materialize(doc, numbered, read, stop=lambda: None, *, counters=True):
+def materialize(doc, numbered, read, stop=lambda: None, *, counters=True, wrapped=True):
     tables, hashes = {}, {}
     for n in range(doc['first'], doc['last'] + 1):
         stop()
@@ -386,6 +463,8 @@ def materialize(doc, numbered, read, stop=lambda: None, *, counters=True):
         tables[n] = lines(n, data.decode('utf-8'))
     groups = propose(tables, numbered)
     if counters and doc['kind'] == 'report':
+        if wrapped:
+            wrapped_blocks(tables, groups)
         report_counters(tables, groups)
     return tables, hashes, groups
 
@@ -434,7 +513,8 @@ def load(read, pages, stop=lambda: None):
         try:
             require(counts[item['identity']] == 1)
             tables, hashes, groups = materialize(doc, numbered, read, stop,
-                                                counters=payload['generation'].get('report_counters') is True)
+                                                counters=payload['generation'].get('report_counters') is True,
+                                                wrapped=payload['generation'].get('wrapped_blocks') is True)
             for phase in ('analysis', 'safety'):
                 check_images(item[phase], tables, read)
             rebuilt = assemble(doc, tables, hashes, groups, item['analysis'], item['safety'],
