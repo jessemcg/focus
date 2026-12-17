@@ -13,6 +13,10 @@ writer exclusion and sync-conflict checks. Explicit saves still publish 0600;
 machine-local recovery state retains its separate private-storage policy.
 Test only synthetic files; never rewrite private settings for validation.
 
+## Shared phrase matching and page furniture
+
+Keep manual Find, historical phrase links and live/saved Answer badges on `phrase_search.py`. No stricter badge-only comparison. A result is a Find match, not attribution. Keep `page_furniture_contract.py` and `tests/furniture_fixture.py` byte-identical with RecordPrep. Never treat page-level exclusions alone as join authority, bypass a veto, change single-page text or downgrade occurrence-ledger navigation. See docs/page-furniture.md.
+
 ## Pipe-tolerant phrase search
 
 Find and historical phrase-link search normalize ASCII `|` to a space in both

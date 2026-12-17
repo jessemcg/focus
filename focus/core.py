@@ -201,9 +201,11 @@ def _is_eligible_summary_file(path: Path) -> bool:
 # =====================
 # UI Defaults
 # =====================
-MAX_BREAKS = 2
-MAX_INTERWORD_NUMERIC_INSERTS = 1
-MAX_INTERWORD_NUMERIC_DIGITS = 8
+from .phrase_search import (
+    MAX_BREAKS, MAX_INTERWORD_NUMERIC_INSERTS, MAX_INTERWORD_NUMERIC_DIGITS,
+    NORMALIZE_REPLACEMENTS, build_pattern, build_word_pattern, normalize_quotes_dashes,
+    normalize_text_for_search, normalize_text_for_search_with_map, preprocess_phrase,
+)
 DEFAULT_TEXT_COLOR = "alpha(@window_fg_color, 0.68)"
 PAGE_TEXT_BG_COLOR = "#ffffff"
 PAGE_TEXT_FG_COLOR = "#000000"
@@ -637,6 +639,10 @@ class RecordLayout:
     transcript_page_number_series_path: Path
     source_map_path: Path
     is_record_prep: bool
+
+    @property
+    def page_furniture_path(self) -> Path:
+        return self.root / 'artifacts/page_furniture.json'
 
     @property
     def motion_boundaries_path(self) -> Path:
@@ -2097,90 +2103,6 @@ def read_toc_text(toc_path: Path) -> tuple[str, str | None]:
     except OSError as exc:  # noqa: BLE001
         return "", f"Failed to read {toc_path.name}: {exc}"
     return text, None
-
-
-NORMALIZE_REPLACEMENTS = {
-    "\u2019": "'",
-    "\u2018": "'",
-    "\u201C": '"',
-    "\u201D": '"',
-    "\u2013": "-",
-    "\u2014": "-",
-    "\u00A0": " ",
-    "\u00B7": " ",
-    "\u2022": " ",
-    # OCR/transcript gutter bars are separators for phrase search, not words.
-    # One-for-one replacement preserves normalized-to-source highlight mapping.
-    "|": " ",
-}
-
-
-def normalize_quotes_dashes(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text)
-    for src, dst in NORMALIZE_REPLACEMENTS.items():
-        text = text.replace(src, dst)
-    return text
-
-
-def normalize_text_for_search(text: str) -> str:
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    return normalize_quotes_dashes(text)
-
-
-def normalize_text_for_search_with_map(text: str) -> tuple[str, list[int]]:
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    normalized_chars: list[str] = []
-    norm_to_orig: list[int] = []
-    for idx, ch in enumerate(text):
-        normalized = unicodedata.normalize("NFKC", ch)
-        if not normalized:
-            continue
-        for out_ch in normalized:
-            replacement = NORMALIZE_REPLACEMENTS.get(out_ch, out_ch)
-            for repl_ch in replacement:
-                normalized_chars.append(repl_ch)
-                norm_to_orig.append(idx)
-    return "".join(normalized_chars), norm_to_orig
-
-
-def preprocess_phrase(phrase: str) -> str:
-    return normalize_quotes_dashes(phrase)
-
-
-def build_word_pattern(word: str) -> str:
-    parts: list[str] = []
-    length = len(word)
-    for i, ch in enumerate(word):
-        if ch == "-":
-            parts.append(r"\-(?:[ ]*\n[ ]*)?")
-        elif ch in ("'", '"'):
-            parts.append(r"['\"]")
-        else:
-            parts.append(re.escape(ch))
-        if ch.isalnum() and i + 1 < length and word[i + 1].isalnum():
-            parts.append(r"(?:[ ]+)?")
-    return "".join(parts)
-
-
-def build_pattern(phrase: str, max_breaks: int = MAX_BREAKS) -> str:
-    words = [w for w in re.split(r"\s+", phrase) if w]
-    words = [build_word_pattern(w) for w in words]
-
-    newline_alts = []
-    for count in range(1, max_breaks + 1):
-        newline_alts.append(r"(?:[ \t]*\n)" * count + r"[ \t]*")
-
-    alts = [r"(?:[ \t]+)"] + newline_alts
-    sep_base = "(?:" + ("|".join(alts) if alts else r"(?:[ \t]+)") + ")"
-    numeric_bridge = (
-        rf"(?:\d{{1,{MAX_INTERWORD_NUMERIC_DIGITS}}}[ \t]*)"
-        rf"{{0,{MAX_INTERWORD_NUMERIC_INSERTS}}}"
-    )
-    # Ignore quotation marks at word boundaries so an otherwise continuous
-    # phrase can match OCR text such as: "Jason" and father.
-    optional_quotes = r"['\"]*"
-    sep = optional_quotes + sep_base + numeric_bridge + optional_quotes
-    return r"(?x)" + sep.join(words)
 
 
 PAGE_RE = re.compile(r"^(?P<num>\d{4})\.txt$")

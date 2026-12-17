@@ -54,8 +54,9 @@ def test_physical_sources(tmp_path):
     text, span = revalidate(inv, scan, PHRASE, hit, Event())[hit.page]
     assert text[slice(*span)] == 'RETURN FOR\n11 | A REVIEW'
     assert raw[slice(*scan.results['traffic rules'].badges[0].hit.span)] == 'Traﬃc|rules'
-    for key in ['every week', 'do go', 'words', 'every weeks']:
-        assert not scan.results[key].badges
+    assert not scan.results['do go'].badges
+    for key in ['every week', 'words', 'every weeks']:
+        assert scan.results[key].badges[0].hit.page == 9
     assert len(scan.results['week'].badges) == 1
 
 
@@ -69,7 +70,8 @@ def test_cross_page_evidence(tmp_path):
     scan = resolve(inv, [phrase, 'not here either', 'only rules', 'traffic rule'], Event())
     badge, = scan.results[phrase].badges
     assert badge.count == 1 and badge.hit.page == 1 and badge.hit.continuation.page == 2
-    assert not any(scan.results[q].badges for q in ('not here either', 'only rules', 'traffic rule'))
+    assert not any(scan.results[q].badges for q in ('not here either', 'only rules'))
+    assert {b.hit.page for b in scan.results['traffic rule'].badges} == {1, 5}
     verified = revalidate(inv, scan, phrase, badge.hit, Event())
     assert [text[slice(*span)] for text, span in verified.values()] == ['Traﬃc', 'rules apply']
     right.write_text('different')

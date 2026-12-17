@@ -70,12 +70,12 @@ def _widgets(result, activate):
         button.add_css_class('flat')
         button.add_css_class('focus-doc-' + source.category.value)
         button.connect('clicked', activate, hit)
-        yield button, description + partial
+        yield button, 'Find match · ' + description + '. Formatting, numbers and partial words may differ.' + partial
     if result.unclassified or not result.badges:
         marker = Gtk.Label(label='Unclassified' if result.unclassified else 'Unverified')
         marker.add_css_class('dim-label')
         reason = ('Wording matched, but the source type is missing or conflicting.' if result.unclassified
-                  else 'No strict match verified. Click the words for broader Find.')
+                  else 'No Find match on the pages checked. Click the words to search again.')
         yield marker, reason + partial
 
 
@@ -157,7 +157,8 @@ class AnswerBadges:
         self._scan()
 
     def _scan(self) -> None:
-        inventory = self.inventory = Inventory(self.app._record_layout, tuple(self.app.page_to_path.items()))
+        inventory = self.inventory = Inventory(self.app._record_layout, tuple(self.app.page_to_path.items()),
+                                                self.app._reading_pages)
         phrases = tuple(dict.fromkeys(p for _, _, p in self.places))
         self._run(lambda event: resolve(inventory, phrases, event), self._publish)
 
@@ -232,7 +233,7 @@ class AnswerBadges:
         def finish(verified: dict[int, tuple[str, tuple[int, int]]] | None) -> None:
             if before != navigation():
                 return
-            if not verified or inventory != Inventory(app._record_layout, tuple(app.page_to_path.items())):
+            if not verified or inventory != Inventory(app._record_layout, tuple(app.page_to_path.items()), app._reading_pages):
                 app._ai_transient_toast('Record changed. Refreshing source badges.')
                 places, identity = self.places.copy(), self.identity
                 self.reset()

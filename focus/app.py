@@ -58,7 +58,9 @@ from .agent_followup import (
 from .answer_metadata import parse_answer_metadata
 from .answer_table_view import install_tables, text_iter_at_point
 from .answer_badges import AnswerBadges, display_offset, logical_offset
-from .answer_sources import Inventory, Source, document_sources, passage_bounds, same_document
+from .answer_sources import (Inventory, Guarded, pair_view, _read_page, _snapshot,
+                             _unchanged, split_guards, stale_split)
+from .phrase_search import Page as SearchPage, Query, View as SearchView, compile_query
 from .answer_pdf_preview import StagedAnswerPDF, stage_answer_pdf
 from .pi_runtime import PROJECT_PI_SETTINGS_PATH, PiRuntimeError, available_pi_models
 from .research_runtime import ResearchPin, stage_research_resources
@@ -5165,6 +5167,10 @@ class Focus(Adw.Application):
 
     def _open_answer_passage(self, page: int, verified: dict[int, tuple[str, tuple[int, int]]]) -> None:
         self._clear_grep_state()
+        self._split_guards = getattr(verified, 'guards', None)
+        if stale_split(self._split_guards, page):
+            self._transient_toast('Record changed. Check the quotation again.')
+            return
         self._grep_phrase_raw = None
         self._set_grep_entry_text('')
         self._set_show_image(False, silent=True)
@@ -5221,8 +5227,10 @@ class Focus(Adw.Application):
         else:
             content, _, _ = self._cache_page_text(page, verified_text)
         expected = self._highlight_digests.get(page)
-        if expected is not None and sha256(content.encode()).digest() != expected:
+        if (stale_split(getattr(self, '_split_guards', None), page)
+                or expected is not None and sha256(content.encode()).digest() != expected):
             self._clear_grep_state()
+            self._transient_toast('Record changed. Run Find again.')
         highlights = self._record_highlights.get(page)
         display_text, highlight_spans = self._render_page_display(page, content, highlights)
         self._set_text(display_text, highlight_spans, literal=page in self._reading_pages)
@@ -5255,6 +5263,7 @@ class Focus(Adw.Application):
         self._stop_grep_search_if_running()
         self._record_highlights.clear()
         self._highlight_digests.clear()
+        self._split_guards = None
         self._grep_regex = None
         self._grep_active = False
         self._grep_hits.clear()
@@ -5287,10 +5296,12 @@ class Focus(Adw.Application):
         self._grep_phrase_raw = phrase
         self._update_header()
         try:
-            self._grep_regex = re.compile(
-                build_pattern(preprocess_phrase(self._grep_phrase_raw), MAX_BREAKS),
-                re.IGNORECASE | re.DOTALL,
-            )
+            query = compile_query(phrase)
+            if query is None:
+                self._grep_phrase_raw = None
+                self._load_current()
+                return
+            self._grep_regex = query.regex
         except re.error as exc:
             self._transient_toast(f"Invalid grep pattern: {exc}")
             return
@@ -5302,7 +5313,7 @@ class Focus(Adw.Application):
         worker = threading.Thread(
             target=self._grep_search_worker,
             args=(self._grep_regex, generation, cancel_event, pages, page_to_path,
-                  self._reading_pages, self._record_layout if len(preprocess_phrase(phrase).split()) > 1 else None),
+                  self._reading_pages, self._record_layout, query),
             daemon=True,
         )
         self._grep_search_cancel_event = cancel_event
@@ -5318,23 +5329,21 @@ class Focus(Adw.Application):
         page_to_path: dict[int, Path],
         reading_pages: frozenset[int] = frozenset(),
         record_layout: RecordLayout | None = None,
+        query: Query | None = None,
     ) -> None:
         local_hits: dict[int, list[tuple[int, int]]] = {}
         tails: dict[int, list[tuple[int, int]]] = {}
-        digests: dict[int, bytes] = {}
-        sources = (document_sources(Inventory(record_layout, tuple(page_to_path.items())))
-                   if record_layout else {})
-
-        def mapped_ranges(content, layout, projection, spans):
-            projection_map = None
-            if projection != content:
-                projection, projection_map = search_projection(content, mapped=True, layout=layout)
-            _, offsets = normalize_text_for_search_with_map(projection)
-            for start, end in spans:
-                mapped = self._map_normalized_span_to_original(offsets, start, end, len(projection))
-                if mapped:
-                    yield projection_map.source_span(*mapped) if projection_map else mapped
-
+        digests = Guarded()
+        query = query or Query(regex, record_layout is not None)
+        inventory = Inventory(record_layout, tuple(page_to_path.items())) if record_layout else None
+        fingerprint, sources = None, {}
+        if inventory and query.multiple:
+            try:
+                fingerprint, sources = _snapshot(inventory, cancel_event)
+            except InterruptedError:
+                return
+            except (OSError, ValueError):
+                pass  # No pair authority; still search individual pages.
         previous = None
         for page in pages:
             if cancel_event.is_set():
@@ -5342,43 +5351,35 @@ class Focus(Adw.Application):
             path = page_to_path.get(page)
             if not path:
                 continue
-            content = self._read_text_file(path)
-
-            # Search normalized text first without building an offset map. This
-            # inexpensive pass rejects nonmatching pages while preserving every
-            # Unicode, punctuation, spacing, and line-break rule used by the
-            # authoritative Python regex.
-            layout = search_layout(content) if page in reading_pages else None
-            projection, _ = search_projection(content, layout=layout) if layout else (content, None)
-            normalized = normalize_text_for_search(projection)
-            current = (content, layout, projection)
-            source = sources.get(page, Source())
-            if previous and previous[0] == page - 1 and same_document(previous[1], source):
-                _, _, prior, prior_text = previous
-                left_start, left_end = passage_bounds(prior_text, previous[1])
-                skip, right_end = passage_bounds(normalized, source)
-                left = prior_text[left_start:left_end]
-                right = normalized[skip:right_end]
-                seam = len(left)
-                # Find keeps its normal, more tolerant regex. Map each half back
-                # through its own layout, never through a synthetic merged page.
-                for match in regex.finditer(left + '\n' + right):
-                    if not match.start() < seam < match.end() - 1:
-                        continue
-                    first = next(mapped_ranges(*prior, [(left_start + match.start(), left_end)]), None)
-                    last = next(mapped_ranges(*current, [(skip, skip + match.end() - seam - 1)]), None)
-                    if first and last:
-                        local_hits.setdefault(page - 1, []).append(first)
-                        tails[page] = [last]
-                        digests[page - 1] = sha256(prior[0].encode()).digest()
-                        digests[page] = sha256(content.encode()).digest()
-                    break
-            previous = (page, source, current, normalized)
-            spans = [match.span() for match in regex.finditer(normalized)]
+            try:
+                raw, digest = (_read_page(inventory, page, path) if inventory
+                               else (self._read_text_file(path), None))
+            except (OSError, ValueError):
+                continue
+            current = SearchPage(page, raw, page in reading_pages, digest)
+            pair = pair_view(previous, current, sources) if sources else None
+            if pair is not None:
+                for span, tail in pair.occurrences(query):
+                    local_hits.setdefault(page - 1, []).append(previous.display(span))
+                    tails[page] = [current.display(tail)]
+                    digests[page - 1] = sha256(previous.text.encode()).digest()
+                    digests[page] = sha256(current.text.encode()).digest()
+            previous = current
+            spans = [current.display(span) for span, _ in SearchView(current).occurrences(query)]
             if spans:
-                local_hits[page] = list(mapped_ranges(*current, spans))
-                digests[page] = sha256(content.encode()).digest()
+                local_hits[page] = spans
+                digests[page] = sha256(current.text.encode()).digest()
 
+        if fingerprint is not None:
+            try:
+                if tails:
+                    digests.guards = split_guards(inventory, fingerprint, sources, tails)
+                if not _unchanged(inventory, fingerprint, cancel_event):
+                    raise ValueError
+            except (OSError, ValueError, KeyError):
+                if not cancel_event.is_set():
+                    GLib.idle_add(self._search_changed, generation)
+                return
         matching_pages = sorted(local_hits.keys())
 
         GLib.idle_add(
@@ -5416,6 +5417,12 @@ class Focus(Adw.Application):
             end_orig = original_len
         return start_orig, end_orig
 
+    def _search_changed(self, generation):
+        if generation == self._grep_search_generation:
+            self._clear_grep_state()
+            self._transient_toast('Record changed. Run Find again.')
+        return False
+
     def _on_grep_search_finished(
         self,
         generation: int,
@@ -5433,6 +5440,7 @@ class Focus(Adw.Application):
         for page, spans in tails.items():
             self._record_highlights.setdefault(page, [])[:0] = spans
         self._highlight_digests = digests
+        self._split_guards = getattr(digests, 'guards', None)
         self._matching_pages = list(matching_pages)
         self._matching_lookup = {page: idx for idx, page in enumerate(self._matching_pages)}
         self._grep_match_order = build_grep_match_order(self._grep_hits, self._matching_pages)
@@ -5446,6 +5454,8 @@ class Focus(Adw.Application):
 
         self._grep_active = True
         first_page, _first_hit = self._grep_match_order[0]
+        if stale_split(self._split_guards, first_page):
+            return self._search_changed(generation)
         if first_page in self.pages:
             self.current_index = self.pages.index(first_page)
         self._grep_current_match_index = 0
@@ -5726,6 +5736,10 @@ class Focus(Adw.Application):
             return True
         self._grep_current_match_index = current
         target_page, _hit_index = self._grep_match_order[current]
+        if stale_split(getattr(self, '_split_guards', None), target_page):
+            self._search_changed(self._grep_search_generation)
+            self._load_current()
+            return True
         if target_page in self.pages and (
             not self.pages
             or self.current_index < 0

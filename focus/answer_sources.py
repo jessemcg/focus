@@ -1,4 +1,4 @@
-"""Read-only occurrence evidence for Agent answers, independent of Find and retrieval."""
+"""Read-only Find occurrence evidence for Agent answers, independent of retrieval."""
 from __future__ import annotations
 
 import hashlib
@@ -12,13 +12,14 @@ from datetime import date
 from pathlib import Path
 from threading import Event
 
-from .core import (PAGE_RE, RecordLayout, normalize_text_for_search,
-                   normalize_text_for_search_with_map)
+from .core import PAGE_RE, RecordLayout, normalize_text_for_search, split_link_phrase
+from .phrase_search import Page, View, link_queries
+from . import page_furniture_contract as furniture
 from .profile_artifacts import source_map_profile_metadata
 from .profile_contract import _json
 from .quote_navigation import _read_inside, _relative, normalize_source_display
 from .record_categories import Category, HearingPage, classify_pages, hearing_pages, positive_page
-from .transcript_reading import search_projection
+
 
 PAGE_LIMIT = 16 * 1024 * 1024
 METADATA_LIMIT = 64 * 1024 * 1024
@@ -30,6 +31,12 @@ TYPES = {c.value: c for c in Category} | {'minutes': Category.MINUTE_ORDER}
 class Inventory:
     layout: RecordLayout
     pages: tuple[tuple[int, Path], ...]
+    reading_pages: frozenset[int] | None = None
+
+    def hearing(self, page, source):
+        if self.reading_pages is not None:
+            return page in self.reading_pages
+        return source.category == Category.HEARING
 
 
 @dataclass(frozen=True)
@@ -213,7 +220,45 @@ def _sources(pages, transcript, mapping, boundaries, paths):
     return sources
 
 
-def _metadata(inventory: Inventory):
+class Sources(dict):
+    decisions = None
+
+
+class Guarded(dict):
+    guards = None
+
+
+def _stamp(path):
+    try:
+        s = path.lstat()
+        return s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns, s.st_ctime_ns
+    except FileNotFoundError:
+        return None
+
+
+def split_guards(inventory, fingerprint, sources, tails):
+    stamps, hashes = fingerprint
+    metadata = [(inventory.layout.root / path, _stamp(inventory.layout.root / path))
+                for path, _ in hashes or ()]
+    guards = defaultdict(list)
+    for n in tails:
+        doc = sources.decisions.documents.get(n-1) if sources.decisions else None
+        pages = range(doc['first'], doc['last'] + 1) if doc else (n-1, n)
+        inputs = metadata + [(inventory.layout.text_dir / f'{p:04}.txt', stamps[f'{p:04}.txt'])
+                             for p in pages]
+        for page in (n-1, n):
+            guards[page].extend(inputs)
+    return guards
+
+
+def stale_split(guards, page):
+    try:
+        return guards and any(_stamp(path) != expected for path, expected in guards.get(page, ()))
+    except OSError:
+        return True
+
+
+def _metadata(inventory: Inventory, cancel=None):
     layout = inventory.layout
     root = layout.root
     hashes = []
@@ -253,7 +298,42 @@ def _metadata(inventory: Inventory):
     for table in [mapping['pages'], mapping.get('documents', []), transcript.get('entries', []), *boundaries.values()]:
         if not isinstance(table, list) or not all(isinstance(row, dict) for row in table):
             raise ValueError('Invalid source metadata')
-    return tuple(hashes), _sources(sorted(relative), transcript, mapping, boundaries, relative)
+    sources = Sources(_sources(sorted(relative), transcript, mapping, boundaries, relative))
+    watched = {}
+
+    def read_evidence(path):
+        if path.startswith('text_pages/'):
+            return _read_inside(root, path, PAGE_LIMIT)
+        try:
+            raw = _read_inside(root, path, METADATA_LIMIT)
+        except FileNotFoundError:
+            watched[path] = None
+            raise
+        watched[path] = hashlib.sha256(raw).digest()
+        return raw
+
+    def stop():
+        if cancel and cancel.is_set():
+            raise InterruptedError
+
+    if layout.text_dir == root / 'text_pages':
+        sources.decisions = furniture.load(read_evidence, relative, stop)
+        assisted = {doc['identity']: doc for doc in sources.decisions.documents.values()}
+        generic = {n: doc for doc in assisted.values() for n in range(doc['first'], doc['last'] + 1)
+                   if sources[n].category == Category.UNKNOWN}
+        if generic:
+            # Only for contract-confirmed ownership. Do not change sidebar/gutter eligibility.
+            def typed(row):
+                doc = generic.get(positive_page(row.get('file_page')))
+                if doc and str(row.get('page_type')).lower() in ('ct_page', 'rt_page'):
+                    return row | {'page_type': furniture.KINDS[doc['kind']]}
+                return row
+            resolved = _sources(sorted(relative), transcript | {'entries': [typed(r) for r in transcript['entries']]},
+                                mapping | {'pages': [typed(r) for r in mapping['pages']]}, boundaries, relative)
+            for n, doc in generic.items():
+                sources[n] = (resolved[n] if resolved[n].category.value == doc['kind'] else
+                              Source(Category(doc['kind']), doc['identity']))
+    return tuple(hashes + list(watched.items())), sources
 
 
 def _inventory_stamps(inventory: Inventory, cancel: Event):
@@ -294,7 +374,9 @@ def _inventory_stamps(inventory: Inventory, cancel: Event):
 def _snapshot(inventory: Inventory, cancel: Event):
     stamps = _inventory_stamps(inventory, cancel)
     try:
-        hashes, sources = _metadata(inventory)
+        hashes, sources = _metadata(inventory, cancel)
+    except InterruptedError:
+        raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         hashes, sources = None, {}
     return (stamps, hashes), sources
@@ -359,90 +441,40 @@ def passage_bounds(text: str, source: Source) -> tuple[int, int]:
     return start, max(start, end)
 
 
-@dataclass(frozen=True)
-class _Page:
-    number: int
-    source: Source
-    raw: str
-    digest: str
-    projected: str
-    key: str
-    body: str
-
-    @classmethod
-    def prepare(cls, number, source, raw, digest):
-        text = raw.replace('\r\n', '\n').replace('\r', '\n')
-        projected = search_projection(text)[0] if source.category == Category.HEARING else text
-        a, b = passage_bounds(projected, source)
-        key = _literal(projected)
-        body = key if (a, b) == (0, len(projected)) else _literal(projected[a:b])
-        return cls(number, source, raw, digest, projected, key, body)
-
-    def hit(self, span, continuation=None):
-        return Hit(self.source, self.number, span, self.digest, continuation)
-
-
-def _matches(page: _Page, phrases: dict[str, str], *, edge: str = ''):
-    raw, projected = page.raw, page.projected
-    candidates = [(phrase, key) for phrase, key in phrases.items() if key and key in page.key]
-    if not candidates:
-        return
-    text = raw.replace('\r\n', '\n').replace('\r', '\n')
-    projection = search_projection(text, mapped=True)[1] if projected != text else None
-    start, end = passage_bounds(projected, page.source) if edge else (0, len(projected))
-    normalized, offsets = normalize_text_for_search_with_map(projected[start:end])
-    chars, positions = [], []
-    for char, offset in zip(normalized, offsets):
-        if char.isspace():
-            if not chars or chars[-1] == ' ':
-                continue
-            char = ' '
-        for folded in char.casefold():
-            chars.append(folded)
-            positions.append(start + offset)
-    verified = ''.join(chars)
-    newlines = normalize_source_display(raw)[1] if '\r' in raw else None
-    for phrase, key in candidates:
-        pattern = r'(?<!\w)' + re.escape(key) + r'(?!\w)'
-        if edge == 'start':
-            pattern = r'\A' + pattern
-        elif edge == 'end':
-            pattern += r' *\Z'
-        match = re.search(pattern, verified)
-        if not match:
-            continue
-        a, b = positions[match.start()], positions[match.start() + len(key) - 1] + 1
-        if projection:
-            a, b = projection.source_span(a, b)
-        if newlines:
-            a, b = bisect_right(newlines, a) - 1, bisect_left(newlines, b)
-        yield phrase, (a, b)
+def pair_view(left, right, sources):
+    if left is None or right.number != left.number + 1:
+        return None
+    first = sources.get(left.number, Source())
+    last = sources.get(right.number, Source())
+    decisions = getattr(sources, 'decisions', None)
+    decision = (decisions.decision(left.number) if decisions and
+                first.category not in (Category.MINUTE_ORDER, Category.FORM) else 'legacy')
+    if decision is None:
+        return None
+    if decision != 'legacy':
+        end, start, _ = decision
+        a = (furniture.projected_boundary(left.raw, end, left.layout, normalize_text_for_search)
+             if end is not None else len(left.normalized))
+        b = furniture.projected_boundary(right.raw, start, right.layout, normalize_text_for_search)
+        ltext, rtext = left.normalized[:a], right.normalized[b:]
+        return View(left, right, ((len(ltext) - len(ltext.lstrip()), len(ltext.rstrip())),
+                                  (len(right.normalized) - len(rtext.lstrip()), b + len(rtext.rstrip()))))
+    if same_document(first, last):
+        return View(left, right, (passage_bounds(left.normalized, first),
+                                  passage_bounds(right.normalized, last)))
+    return None
 
 
-def _across(left: _Page, right: _Page, phrases: dict[str, str]):
-    if right.number != left.number + 1 or not same_document(left.source, right.source):
-        return
-    # Split only at the physical seam. Verify each edge independently so gutter
-    # detection, newline conversion and raw offsets remain page-local.
-    joined = left.body + ' ' + right.body
-    seam = len(left.body)
-    for phrase, key in phrases.items():
-        if ' ' not in key:
-            continue
-        # At least one character must match on each side of the separator.
-        start = joined.find(key, max(0, seam - len(key) + 2), seam + len(key) - 1)
-        while start >= 0:
-            cut = seam - start
-            first = dict(_matches(left, {phrase: key[:cut]}, edge='end'))
-            second = dict(_matches(right, {phrase: key[cut+1:]}, edge='start'))
-            if phrase in first and phrase in second:
-                yield phrase, left.hit(first[phrase], right.hit(second[phrase]))
-                break
-            start = joined.find(key, start + 1, seam + len(key) - 1)
+def _hits(view, query, sources):
+    left, right = view.left, view.right
+    for span, tail in view.occurrences(query):
+        continuation = (Hit(sources[right.number], right.number, tail, right.digest)
+                        if tail else None)
+        yield Hit(sources.get(left.number, Source()), left.number, span, left.digest, continuation)
 
 
 def resolve(inventory: Inventory, phrases: Iterable[str], cancel: Event) -> Scan:
-    keys = {phrase: _literal(phrase) for phrase in dict.fromkeys(phrases)}
+    keys = link_queries(phrases, split_link_phrase)
     hits = defaultdict(lambda: defaultdict(_Group))
     unknown = set()
     fingerprint, sources = _snapshot(inventory, cancel)
@@ -458,16 +490,21 @@ def resolve(inventory: Inventory, phrases: Iterable[str], cancel: Event) -> Scan
             partial = True
             continue
         source = sources.get(page, Source())
-        current = _Page.prepare(page, source, text, digest)
-        if previous:
-            for phrase, hit in _across(previous, current, keys):
-                hits[phrase][source.category].add(hit)
+        current = Page(page, text, inventory.hearing(page, source), digest)
+        for view in (pair_view(previous, current, sources), View(current)):
+            if view is None:
+                continue
+            for phrase, query in keys.items():
+                if cancel.is_set():
+                    raise InterruptedError
+                # Later occurrences on this page cannot improve this group's order.
+                hit = next(_hits(view, query, sources), None)
+                if hit is not None:
+                    if hit.source.category == Category.UNKNOWN:
+                        unknown.add(phrase)
+                    else:
+                        hits[phrase][hit.source.category].add(hit)
         previous = current
-        for phrase, span in _matches(current, keys):
-            if source.category == Category.UNKNOWN:
-                unknown.add(phrase)
-            else:
-                hits[phrase][source.category].add(Hit(source, page, span, digest))
     if not _unchanged(inventory, fingerprint, cancel):
         raise ValueError('Record changed')
     results = {}
@@ -484,7 +521,9 @@ def revalidate(inventory: Inventory, scan: Scan, phrase: str, hit: Hit,
         raise ValueError('Stale source')
     paths = dict(inventory.pages)
     pages = []
-    display = {}
+    display = Guarded()
+    if hit.continuation:
+        display.guards = split_guards(inventory, fingerprint, sources, [hit.continuation.page])
     for part in (hit, hit.continuation):
         if part is None:
             continue
@@ -493,14 +532,12 @@ def revalidate(inventory: Inventory, scan: Scan, phrase: str, hit: Hit,
         raw, digest = _read_page(inventory, part.page, paths[part.page])
         if digest != part.digest:
             raise ValueError('Stale passage')
-        pages.append(_Page.prepare(part.page, part.source, raw, digest))
+        pages.append(Page(part.page, raw, inventory.hearing(part.page, part.source), digest))
         text, mapping = normalize_source_display(raw)
         display[part.page] = text, (mapping[part.span[0]], mapping[part.span[1]])
-    keys = {phrase: _literal(phrase)}
-    if hit.continuation:
-        valid = dict(_across(*pages, keys)).get(phrase) == hit
-    else:
-        valid = dict(_matches(pages[0], keys)).get(phrase) == hit.span
+    query = link_queries([phrase], split_link_phrase)[phrase]
+    view = pair_view(*pages, sources) if hit.continuation else View(pages[0])
+    valid = view is not None and hit in _hits(view, query, sources)
     if not valid or not _unchanged(inventory, fingerprint, cancel):
         raise ValueError('Stale passage')
     return display

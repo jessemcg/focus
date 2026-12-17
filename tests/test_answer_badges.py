@@ -40,7 +40,7 @@ def test_agent_badges(tmp_path, monkeypatch):
     inv = record(tmp_path)
     left, right = (path for _, path in inv.pages[:2])
     left.write_text(left.read_text() + '\nA continuous passage\nPage 1\n')
-    right.write_text('\nPage 2\nacross pages. ' + right.read_text() + '\nDifferent physical')
+    right.write_text('\nPage 2\nacross 2 pages. ' + right.read_text() + '\nDifferent physical')
     third = inv.pages[2][1]
     third.write_text('documents. ' + third.read_text() + '\nDifferent physical documents.')
     markdown = ('# Test “protected”\n*Subtitle "protected too"*\n\n'
@@ -176,7 +176,7 @@ def test_agent_badges(tmp_path, monkeypatch):
         button.emit('clicked')
         wait(lambda: app._current_page_number() == 1 and highlighted() == 'continuous passage')
         app._go_next()
-        assert highlighted() == 'across pages'
+        assert highlighted() == 'across 2 pages'
         if os.environ.get('FOCUS_SPLIT_HOLD'):
             app.win.set_title('Synthetic Split Passage')
             until = time.monotonic() + float(os.environ['FOCUS_SPLIT_HOLD'])
@@ -184,7 +184,7 @@ def test_agent_badges(tmp_path, monkeypatch):
         app._go_last()
         assert not highlighted()
         app._show_page_from_link('2')
-        assert highlighted() == 'across pages'
+        assert highlighted() == 'across 2 pages'
         app._go_prev()
         assert highlighted() == 'continuous passage'
         app._activate_link(('phrase', phrase))
@@ -192,7 +192,7 @@ def test_agent_badges(tmp_path, monkeypatch):
         assert app._grep_match_order == [(1, 0)]
         assert highlighted() == 'continuous passage'
         app._go_next()
-        assert highlighted() == 'across pages'
+        assert highlighted() == 'across 2 pages'
         app._go_next()
         assert not highlighted()
         app._go_first()
