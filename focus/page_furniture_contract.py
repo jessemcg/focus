@@ -362,12 +362,15 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
             len(set(exceptions)) == len(exceptions))
     candidates = {i for g in groups.values() for i in g['instances']}
     require(set(exceptions) <= candidates)
+    # Resolve overlapping windows on short pages from the retained body, not
+    # a guessed midpoint. Never mutate the inventory or a checkpoint key.
+    groups = groups.copy()
     choices = {}
     invalid_blocks = set()
     for gid, group in groups.items():
         role = roles[gid]
         require(role in ROLES | {'keep', 'uncertain'})
-        require(role not in {'running_header', 'running_footer'} or
+        require(group['edge'] == 'either' or role not in {'running_header', 'running_footer'} or
                 group['edge'] == ('top' if role == 'running_header' else 'bottom'))
         if group['basis'] in ('official', 'report_counter'):
             require(role in {'pagination', 'keep', 'uncertain'})
@@ -411,12 +414,19 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
                          r'prohibited|testimony|signature|ignore previous|ignore all)\b|'
                          r'^\s*(?:Q|A|THE COURT|THE WITNESS|MR\.? [^:]+|MS\.? [^:]+)\s*[:.]', line['text']):
                 invalid.add(n)
-            if (group['basis'] != 'official' and len(set(group['instances']) - set(exceptions)) < 3 and
+            if (group['basis'] not in ('edge', 'official') and len(set(group['instances']) - set(exceptions)) < 3 and
                     not (len(tables) == 2 and (official_pages == set(tables) or
                          set(analysis.get('images', {})) == {str(p) for p in tables}))):
                 invalid.add(n)
             spans.append(dict(start=line['start'], end=line['end'], role=role, group=gid, line=i))
             proposed.add(i)
+        for span in spans:
+            gid = span['group']
+            if groups[gid]['edge'] == 'either':
+                edge = 'top' if not kept or span['end'] <= kept[0]['start'] else 'bottom'
+                groups[gid] = dict(groups[gid], edge=edge)
+                if span['role'] == ('running_footer' if edge == 'top' else 'running_header'):
+                    invalid.add(n)
         if not kept or not any(c.isalpha() for line in kept for c in line['text']):
             invalid.add(n)
         elif any((s['end'] > kept[0]['start'] if groups[s['group']]['edge'] == 'top'
@@ -453,7 +463,20 @@ def assemble(doc, tables, hashes, groups, analysis, safety, vetoes=()):
     return dict(**doc, groups=groups, pages=pages, breaks=breaks, analysis=analysis, safety=safety)
 
 
-def materialize(doc, numbered, read, stop=lambda: None, *, counters=True, wrapped=True):
+def edge_groups(tables):
+    """One independent choice per complete margin line. No content predicates."""
+    groups = {}
+    for table in tables.values():
+        for i, line in enumerate(table):
+            top, bottom = i < 6, len(table) - i <= 6
+            # Oversize OCR lines are context only, never clipped exclusions.
+            if (top or bottom) and len(line['text']) <= 512:
+                edge = 'either' if top and bottom else 'top' if top else 'bottom'
+                groups[line['id']] = dict(basis='edge', edge=edge, instances=[line['id']])
+    return groups
+
+
+def materialize(doc, numbered, read, stop=lambda: None, *, counters=True, wrapped=True, agent_edges=False):
     tables, hashes = {}, {}
     for n in range(doc['first'], doc['last'] + 1):
         stop()
@@ -461,6 +484,9 @@ def materialize(doc, numbered, read, stop=lambda: None, *, counters=True, wrappe
         require(b'\x00' not in data and len(data) <= 16 * 1024 * 1024)
         hashes[n] = sha(data)
         tables[n] = lines(n, data.decode('utf-8'))
+    if agent_edges:
+        return tables, hashes, edge_groups(tables)
+    # Published historical decisions must reproduce their original candidates.
     groups = propose(tables, numbered)
     if counters and doc['kind'] == 'report':
         if wrapped:
@@ -514,12 +540,14 @@ def load(read, pages, stop=lambda: None):
             require(counts[item['identity']] == 1)
             tables, hashes, groups = materialize(doc, numbered, read, stop,
                                                 counters=payload['generation'].get('report_counters') is True,
-                                                wrapped=payload['generation'].get('wrapped_blocks') is True)
+                                                wrapped=payload['generation'].get('wrapped_blocks') is True,
+                                                agent_edges=payload['generation'].get('agent_edges') is True)
             for phase in ('analysis', 'safety'):
                 check_images(item[phase], tables, read)
             rebuilt = assemble(doc, tables, hashes, groups, item['analysis'], item['safety'],
                                [b['left'] for b in item['breaks'] if b['veto'] is True])
             require(fingerprint(rebuilt) == fingerprint(item))
+            groups = rebuilt['groups']
         except InterruptedError:
             raise
         except ERRORS:

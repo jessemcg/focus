@@ -40,7 +40,7 @@ def wrapped_report(root):
 
 def wrapped_agent(task, batch, config):
     result = agent(task, batch, config)
-    if task['phase'] == 'analysis':
+    if task['phase'] == 'analysis' and 'document_range' not in task:
         for gid, group in task['groups'].items():
             if group['basis'] == 'wrapped':
                 result['groups'][gid] = 'running_header' if group['edge'] == 'top' else 'running_footer'
@@ -51,6 +51,20 @@ def wrapped_agent(task, batch, config):
 
 def agent(task, batch, config):
     breaks = dict.fromkeys(task['breaks'], 'ordinary')
+    if task['phase'] == 'analysis' and 'document_range' in task:
+        # Synthetic model for these fictional pages, not a production detector.
+        roles = {}
+        for page in task['pages'].values():
+            for key, text in page['edges'].items():
+                if key not in task['groups']:
+                    continue
+                if text in (str(page['counter']), f"Page {page['counter']}", '1', '2', '3'):
+                    roles[key] = 'pagination'
+                elif text in ('COURT', 'Example', 'report', 'Example   report') or text.startswith('WARNING'):
+                    roles[key] = 'running_header'
+                elif text in ('Footer', 'Report copy', '01/01/2020', 'Report copy 01/01/2020'):
+                    roles[key] = 'running_footer'
+        return dict(breaks=breaks, reviewed=list(map(str, task['pages'])), groups=roles)
     if task['phase'] == 'analysis':
         return dict(breaks=breaks, keep=[], groups={key: 'pagination' if group['basis'] == 'official'
                     else 'running_header' if group['position'] == 0 else 'keep'

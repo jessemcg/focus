@@ -24,6 +24,10 @@ def prepared(tmp_path, kind, internal=False):
         wrapped_report(tmp_path)
     else:
         bundle(tmp_path, kind)
+    if internal == 'edges':
+        for n, marker in enumerate(('–81–', '◆ B', '§C'), 1):
+            path = tmp_path / 'text_pages' / f'{n:04}.txt'
+            path.write_bytes(path.read_bytes().replace(str(80+n).encode(), marker.encode()))
     if internal is True:
         for n in range(1, 4):
             path = tmp_path / 'text_pages' / f'{n:04}.txt'
@@ -32,9 +36,13 @@ def prepared(tmp_path, kind, internal=False):
     pages = (1, 2, 3)
     docs, numbers, *_ = c.inventory(read, pages)
     doc, = docs.values()
-    tables, hashes, groups = c.materialize(doc, numbers, read)
-    assess = wrapped_agent if internal == 'wrapped' else agent
-    analysis = assess(dict(phase='analysis', groups=groups, breaks=['1', '2']), None, None)
+    tables, hashes, groups = c.materialize(doc, numbers, read, agent_edges=internal == 'edges')
+    if internal == 'edges':
+        roles = {f'p{n}l{i}': role for n in pages for i, role in enumerate(('running_header', 'keep', 'pagination'))}
+        analysis = dict(groups=roles, keep=[], breaks={'1': 'ordinary', '2': 'ordinary'})
+    else:
+        assess = wrapped_agent if internal == 'wrapped' else agent
+        analysis = assess(dict(phase='analysis', groups=groups, breaks=['1', '2']), None, None)
     if internal is True:
         for gid, group in groups.items():
             if group['edge'] == 'bottom':
@@ -43,7 +51,9 @@ def prepared(tmp_path, kind, internal=False):
     safety = agent(dict(phase='safety', lines=lines, breaks=['1', '2']), None, None)
     item = c.assemble(doc, tables, hashes, groups, analysis, safety)
     data = dict(contract=c.CONTRACT, schema_version=1, generation={'method': c.CONTRACT}, documents=[item])
-    if internal:
+    if internal == 'edges':
+        data['generation']['agent_edges'] = True
+    elif internal:
         data['generation']['report_counters'] = True
         if internal == 'wrapped':
             data['generation']['wrapped_blocks'] = True
@@ -52,10 +62,12 @@ def prepared(tmp_path, kind, internal=False):
     return inv, data
 
 
-@pytest.mark.parametrize('kind,internal', [(kind, False) for kind in c.KINDS] + [('report', True), ('report', 'wrapped')])
+@pytest.mark.parametrize('kind,internal', [(kind, mode) for kind in c.KINDS for mode in (False, 'edges')] + [('report', True), ('report', 'wrapped')])
 def test_join(tmp_path, kind, internal, monkeypatch):
     inv, data = prepared(tmp_path, kind, internal)
-    if internal:
+    if internal == 'edges':
+        monkeypatch.setattr(c, 'propose', lambda *_: pytest.fail('legacy proposal used'))
+    elif internal:
         assert any(g['basis'] == 'report_counter' for g in data['documents'][0]['groups'].values())
     item, = data['documents']
     pages, layout = [1, 2, 3], inv.layout
