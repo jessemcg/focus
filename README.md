@@ -72,5 +72,3 @@ Launch **Focus**, click **Open Case…**, and select a RecordPrep case bundle.
 ## License
 
 See [LICENSE](LICENSE).
-
-**Recommended Agent model:** the latest DeepSeek Flash model via the Fireworks API.
