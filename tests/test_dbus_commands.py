@@ -53,6 +53,24 @@ def test_focus_command_items_cover_shortcut_actions_once() -> None:
     ]
 
 
+def test_find_record_text_uses_open_record_and_preserves_empty_search() -> None:
+    from unittest.mock import Mock
+    from focus.app import Focus, GLib
+
+    app = Mock(pages=[])
+    value = GLib.Variant("s", "  clerk's\n  copy  ")
+    Focus._on_find_record_text(app, None, value)
+    app.pages = [1, 2]
+    Focus._on_find_record_text(app, None, GLib.Variant("s", " \n"))
+    app._apply_grep.assert_not_called()
+    app._set_grep_entry_text.assert_not_called()
+    app.win.present.assert_not_called()
+    Focus._on_find_record_text(app, None, value)
+    app._set_grep_entry_text.assert_called_once_with("clerk's copy")
+    app._apply_grep.assert_called_once_with("clerk's copy")
+    app.win.present.assert_called_once_with()
+
+
 def test_removed_vector_question_actions_and_loaders_are_absent() -> None:
     project = Path(__file__).resolve().parents[1]
     app_source = (project / "focus/app.py").read_text(encoding="utf-8")

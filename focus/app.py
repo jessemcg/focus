@@ -5887,6 +5887,10 @@ class Focus(Adw.Application):
         focus_grep.connect("activate", lambda _a, _p: self._focus_grep_entry())
         self.add_action(focus_grep)
 
+        find_text = Gio.SimpleAction.new("find_record_text", GLib.VariantType.new("s"))
+        find_text.connect("activate", self._on_find_record_text)
+        self.add_action(find_text)
+
         grep_next_hit = Gio.SimpleAction.new("grep_next_hit", None)
         grep_next_hit.connect("activate", lambda _a, _p: self._navigate_grep_match(1, wrap=True))
         self.add_action(grep_next_hit)
@@ -6723,6 +6727,14 @@ class Focus(Adw.Application):
         self._grep_highlighted_button.set_visible(
             bool(self._visible_search_selection())
         )
+
+    def _on_find_record_text(self, _action: Gio.SimpleAction, value: GLib.Variant) -> None:
+        phrase = " ".join(value.get_string().split())
+        if not phrase or not self.win or not self.pages:
+            return
+        self._set_grep_entry_text(phrase)
+        self._apply_grep(phrase)
+        self.win.present()
 
     def _on_grep_search_highlighted_clicked(self, _button: Gtk.Button) -> None:
         phrase = self._visible_search_selection()
