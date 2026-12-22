@@ -7346,6 +7346,7 @@ class Focus(Adw.Application):
     def _build_agent_terminal(self) -> Any:
         terminal = Vte.Terminal(hexpand=True, vexpand=True)
         terminal.add_css_class("focus-agent-terminal")
+        terminal.set_scrollback_lines(10_000)
         _apply_focus_terminal_theme(terminal)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._on_agent_terminal_key_pressed)
@@ -8437,6 +8438,8 @@ class Focus(Adw.Application):
         cwd = str(root)
         self._agent_spawn_cancel = Gio.Cancellable()
         try:
+            env.update(TERM="xterm-256color", COLORTERM="truecolor",
+                       COLORFGBG="15;0" if Adw.StyleManager.get_default().get_dark() else "0;15")
             terminal.spawn_async(
                 Vte.PtyFlags.DEFAULT,
                 cwd,

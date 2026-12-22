@@ -259,50 +259,8 @@ AI_BLOCKQUOTE_INDENT = 0
 AI_BLOCKQUOTE_SPACING_PX = 4
 FOCUS_TERMINAL_DARK_FOREGROUND = "#f2f4f8"
 FOCUS_TERMINAL_DARK_BACKGROUND = "#3d3d3d"
-FOCUS_TERMINAL_DARK_SELECTION = "#3d536b"
-FOCUS_TERMINAL_DARK_CURSOR = "#8ab4f8"
-FOCUS_TERMINAL_DARK_CURSOR_FOREGROUND = "#111318"
-FOCUS_TERMINAL_DARK_PALETTE = (
-    "#3d3d3d",
-    "#f66151",
-    "#8ff0a4",
-    "#f6d32d",
-    "#99c1f1",
-    "#dc8add",
-    "#62a0ea",
-    "#f2f4f8",
-    "#77767b",
-    "#ff7b63",
-    "#a5f5b8",
-    "#f8e45c",
-    "#c0d5ff",
-    "#e9a6e9",
-    "#8cc7ff",
-    "#ffffff",
-)
 FOCUS_TERMINAL_LIGHT_FOREGROUND = "#20242c"
 FOCUS_TERMINAL_LIGHT_BACKGROUND = "#f5f5f5"
-FOCUS_TERMINAL_LIGHT_SELECTION = "#d7e4f5"
-FOCUS_TERMINAL_LIGHT_CURSOR = "#1f66d1"
-FOCUS_TERMINAL_LIGHT_CURSOR_FOREGROUND = "#ffffff"
-FOCUS_TERMINAL_LIGHT_PALETTE = (
-    "#f5f5f5",
-    "#c01c28",
-    "#2ec27e",
-    "#a2734c",
-    "#1c71d8",
-    "#9841bb",
-    "#0f9ac8",
-    "#20242c",
-    "#77767b",
-    "#e01b24",
-    "#26a269",
-    "#c88800",
-    "#3584e4",
-    "#9141ac",
-    "#1a9dc9",
-    "#000000",
-)
 
 
 @dataclass(frozen=True)
@@ -1144,32 +1102,12 @@ def _rgba_color(spec: str) -> Gdk.RGBA:
 
 def _apply_focus_terminal_theme(terminal: Any) -> None:
     dark = Adw.StyleManager.get_default().get_dark()
-    if dark:
-        foreground_spec = FOCUS_TERMINAL_DARK_FOREGROUND
-        background_spec = FOCUS_TERMINAL_DARK_BACKGROUND
-        selection_spec = FOCUS_TERMINAL_DARK_SELECTION
-        cursor_spec = FOCUS_TERMINAL_DARK_CURSOR
-        cursor_foreground_spec = FOCUS_TERMINAL_DARK_CURSOR_FOREGROUND
-        palette_specs = FOCUS_TERMINAL_DARK_PALETTE
-    else:
-        foreground_spec = FOCUS_TERMINAL_LIGHT_FOREGROUND
-        background_spec = FOCUS_TERMINAL_LIGHT_BACKGROUND
-        selection_spec = FOCUS_TERMINAL_LIGHT_SELECTION
-        cursor_spec = FOCUS_TERMINAL_LIGHT_CURSOR
-        cursor_foreground_spec = FOCUS_TERMINAL_LIGHT_CURSOR_FOREGROUND
-        palette_specs = FOCUS_TERMINAL_LIGHT_PALETTE
-
-    foreground = _rgba_color(foreground_spec)
-    background = _rgba_color(background_spec)
-    palette = [_rgba_color(spec) for spec in palette_specs]
-    terminal.set_colors(foreground, background, palette)
+    foreground = _rgba_color(FOCUS_TERMINAL_DARK_FOREGROUND if dark else FOCUS_TERMINAL_LIGHT_FOREGROUND)
+    background = _rgba_color(FOCUS_TERMINAL_DARK_BACKGROUND if dark else FOCUS_TERMINAL_LIGHT_BACKGROUND)
+    terminal.set_colors(foreground, background, [])
     terminal.set_color_background(background)
     terminal.set_color_foreground(foreground)
     terminal.set_clear_background(True)
-    terminal.set_color_cursor(_rgba_color(cursor_spec))
-    terminal.set_color_cursor_foreground(_rgba_color(cursor_foreground_spec))
-    terminal.set_color_highlight(_rgba_color(selection_spec))
-    terminal.set_color_highlight_foreground(foreground)
 
 
 def _coerce_font_size(value: Any, default: int) -> int:

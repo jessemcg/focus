@@ -143,6 +143,8 @@ def test_pi_wrapper_passes_exact_prompt_in_interactive_mode(tmp_path) -> None:
         "arg=--no-skills",
         "arg=--no-prompt-templates",
         "arg=--no-themes",
+        "arg=--use-theme",
+        "arg=light/dark",
         "arg=--no-context-files",
         "arg=--no-mcp",
         "arg=--system-prompt",

@@ -149,6 +149,7 @@ prompt="$(cat "$prompt_file")"
   --no-skills \
   --no-prompt-templates \
   --no-themes \
+  --use-theme light/dark \
   --no-context-files \
   --no-mcp \
   --system-prompt "$workspace/.pi/SYSTEM.md" \
