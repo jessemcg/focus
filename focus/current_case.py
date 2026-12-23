@@ -35,7 +35,7 @@ def _normalize_root(root: Path) -> Path:
 
 def read_current_case(case_file: Path) -> str:
     if not case_file.is_file():
-        raise CurrentCaseFocusError(f"Current case file not found: {case_file}. Select a case in CurrentCaseTui on this computer.")
+        raise CurrentCaseFocusError(f"Current case file not found: {case_file}. Select a case in Matter on this computer.")
     return _clean_case_name(case_file.read_text(encoding="utf-8"))
 
 
