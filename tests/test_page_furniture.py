@@ -126,6 +126,11 @@ def test_live_and_saved_assisted_highlights(tmp_path, monkeypatch):
         return ''.join(it.get_char() for it in map(buf.get_iter_at_offset, range(buf.get_char_count()))
                        if it.has_tag(tag))
     try:
+        wait(lambda: viewer._margin_cancel is None)
+        buf = viewer.textview.get_buffer()
+        margin = buf.get_tag_table().lookup('record-margin')
+        assert margin and buf.get_start_iter().has_tag(margin)
+        assert not buf.get_iter_at_offset(8).has_tag(margin)
         viewer._set_ai_view(core.AI_VIEW_AGENT_QA)
         viewer._ai_panel_revealer.set_reveal_child(True)
         for saved in (False, True):
@@ -147,6 +152,7 @@ def test_live_and_saved_assisted_highlights(tmp_path, monkeypatch):
         inv.layout.page_furniture_path.write_text(json.dumps(data))
         viewer._go_prev()
         assert not highlighted() and not viewer._grep_active
+        assert not buf.get_start_iter().has_tag(margin)
     finally:
         viewer.win.close()
         badges.close()

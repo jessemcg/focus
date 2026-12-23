@@ -45,19 +45,27 @@ source_text = (
     " 1 | BY MS. SAMPLE:\n 2 | Q. DID YOU SEE\n 3 | THE DOCUMENT?\n"
     " 4 | A. I DID NOT.\n 5 | THE COURT: **NO ORDER** IS MADE.\n"
     " 6 | (THE WITNESS\n 7 | WAS EXCUSED.)\n"
-    + "\n".join(f"{i:2} | THE COURT: THIS IS NOT AN ORDER. THE DOCUMENT REMAINS SEALED."
+    # Ensure a scrollable viewport even on tall compositor-assigned tiles.
+    + "\n".join(f"{i:2} | THE COURT: THIS IS NOT AN ORDER. THE DOCUMENT REMAINS SEALED. "
+                "THE NEXT EXHIBIT WILL BE DISCUSSED AFTER THE SHORT RECESS. "
+                "PLEASE KEEP THE ORIGINAL AND ALL COPIES TOGETHER UNTIL THEN."
                  for i in range(8, 29))
 )
-texts = [source_text, "A mixed-case clerk's document.\n\n1. Keep this list.",
+texts = [source_text, "CT 2\nA **mixed-case** clerk's document.\n\n1. Keep this list.\nPage 2 of 3",
          "NAME | DATE | AMOUNT\nTOTAL | TODAY | $20", "THE COURT: I DO NOT AGREE.",
          detached_page(), flattened_page(), short_flattened_page(),
-         "THE COURT: There are 21 items and 24 photos. MS. SAMPLE: Correct. THE COURT: They remain."]
+         "THE COURT: There are 21 items and 24 photos. MS. SAMPLE: Correct. THE COURT: They remain.",
+         "PAGE 42\nDIRECT EXAMINATION\nTHE COURT: PLEASE PROCEED.\n"
+         "MS. SAMPLE: " + "THE DOCUMENT IS IN THE RECORD. " * 20 +
+         "\n(A SHORT PAUSE.)\n09-16-2026 10:23AM"]
+(bundle / "artifacts/hearing_boundaries.json").write_text(json.dumps([
+    {"start_page": 9, "end_page": 9}]))
 for page, text in enumerate(texts, 1):
     (bundle / "text_pages" / f"{page:04}.txt").write_text(text)
 (bundle / "artifacts/transcript_page_numbers.json").write_text(json.dumps({"entries": [
     {"file_page": p, "page_type": t, "record_type": "CT" if p == 2 else "RT",
      "transcript_page_number": p, "citation_prefix": "CT" if p == 2 else "RT"}
-    for p, t in enumerate(("RT_body_first_page", "CT_report", "RT_body", "RT_body", "RT_body", "RT_body", "RT_body", "RT_body"), 1)
+    for p, t in enumerate(("RT_body_first_page", "CT_report", "RT_body", "RT_body", "RT_body", "RT_body", "RT_body", "RT_body", "rt_page"), 1)
 ]}))
 surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 400, 600)
 context = cairo.Context(surface)
@@ -88,7 +96,7 @@ def assert_speaker_tags():
     buffer = app.textview.get_buffer()
     tag = buffer.get_tag_table().lookup("transcript-speaker")
     assert tag.get_property("weight") == module.Pango.Weight.BOLD
-    assert buffer.get_tag_table().lookup("transcript-spacing").get_property("pixels-inside-wrap") == 2
+    assert buffer.get_tag_table().lookup("transcript-spacing").get_property("line-height") > 1.15
     for start, end in app._reading_presentation.styles:
         assert tag in buffer.get_iter_at_offset(start).get_tags()
         assert tag in buffer.get_iter_at_offset(end - 1).get_tags()
@@ -100,7 +108,7 @@ def steps():
     app.win.unmaximize()
     app.win.set_default_size(1400, 900)
     yield
-    assert app._reading_pages == frozenset({1, 3, 4, 5, 6, 7, 8})
+    assert app._reading_pages == frozenset({1, 3, 4, 5, 6, 7, 8, 9})
     assert app._reading_mode and not core.CONFIG_FILE.exists()
     assert not hasattr(app, "_reading_controls")  # No selector in the reader toolbar.
     initial = app._reading_presentation
@@ -344,11 +352,65 @@ assert not focus._reading_mode
     yield
     assert app._reading_presentation is not None and "Q. DID YOU SEE THE DOCUMENT?" in text()
     assert core.CONFIG_FILE.read_bytes() == saved_bytes
+    app.current_index = app.pages.index(9)
+    app._load_current()
+    assert_speaker_tags()
+    assert len(app._reading_presentation.styles) == 2
+    blocks = app._reading_presentation.blocks
+    assert [kind for kind, _, _ in blocks] == ['heading', 'continuation', 'direction']
+    buffer = app.textview.get_buffer()
+    for kind, start, end in blocks:
+        tag = buffer.get_tag_table().lookup('transcript-' + kind)
+        assert tag in buffer.get_iter_at_offset(start).get_tags()
+        assert tag in buffer.get_iter_at_offset(end - 1).get_tags()
+    def muted(word):
+        tag = buffer.get_tag_table().lookup('record-margin')
+        return tag in buffer.get_iter_at_offset(text().index(word)).get_tags()
+
+    for view in ('readable', 'original'):
+        choose_view(view)
+        assert muted('PAGE 42') and muted('09-16-2026') and not muted('THE COURT')
+        app.current_index = app.pages.index(2)
+        app._load_current()
+        assert muted('CT 2') and muted('Page 2 of 3') and not muted('mixed-case')
+        assert '**' not in text()
+        offset = texts[1].index('2 of 3')
+        app._record_highlights[2] = [(offset, offset + 1)]
+        app._load_current()
+        assert muted('Page') and not muted('2 of 3')
+        app._clear_grep_state()
+        app.current_index = app.pages.index(9)
+        app._load_current()
+    choose_view('readable')
+    app._set_font_preferences(font_size_pt=12, persist=False)
+    assert buffer.get_tag_table().lookup('transcript-continuation').get_property('pixels-above-lines') == 10
+    margins = root / 'synthetic-margins'
+    (margins / 'text_pages').mkdir(parents=True)
+    (margins / 'artifacts').mkdir()
+    (margins / 'artifacts/minutes_boundaries.json').write_text(json.dumps([
+        {'start_page': p, 'end_page': p} for p in range(1, 4)]))
+    for p in range(1, 4):
+        sample = ('Superior Court of California, County of Sample\n'
+                  f'Case No. 123   Date: 04/0{p}/2026   Time: 09:00 AM   Page 1\n\n'
+                  '**THE COURT ORDERS:**\nAll previous orders remain in full force and effect.\n\n'
+                  '*Pursuant to the applicable code, unauthorized disclosure is prohibited.*\n'
+                  f'Minute Order\nPage 1 of 1\n–{800+p}–')
+        (margins / f'text_pages/{p:04}.txt').write_text(sample)
+    app._apply_input_dir(margins, persist=False)
+    assert app._peer_cancel is not None
+    app.current_index = 1
+    app._load_current()
+    for _ in range(10):
+        if app._peer_cancel is None:
+            break
+        yield
+    assert muted('Superior Court') and muted('Page 1') and not muted('Case No.')
+    assert muted('Pursuant') and muted('Minute Order') and muted('–802–')
+    assert not muted('THE COURT ORDERS') and not muted('All previous orders')
+    assert '–801–' not in text()
     print("PASS transcript reading; disposable state:", root, flush=True)
     hold = min(300, max(0, int(os.environ.get("FOCUS_READING_INSPECT_SECONDS", "0"))))
     if hold:
-        app.current_index = app.pages.index(7)
-        app._load_current()
         app.win.set_title("Synthetic Focus Structural Reading")
         GLib.timeout_add_seconds(hold, lambda: app.quit() or False)
         while True:

@@ -227,9 +227,11 @@ def load_category_inputs(layout: RecordLayout) -> tuple[object, object, dict[Cat
 
 def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
                         toc: Iterable[TocCategory] = (), *,
-                        require_nonconflicting_body: bool = False) -> dict[int, Classification]:
+                        require_nonconflicting_body: bool = False,
+                        generic_identity_only: bool = False) -> dict[int, Classification]:
     return classify_pages(file_pages, *load_category_inputs(layout), toc,
-                          require_nonconflicting_body=require_nonconflicting_body)
+                          require_nonconflicting_body=require_nonconflicting_body,
+                          generic_identity_only=generic_identity_only)
 
 
 def classify_pages(file_pages: Iterable[int], transcript: object, source_map: object,
@@ -271,7 +273,7 @@ def classify_pages(file_pages: Iterable[int], transcript: object, source_map: ob
             if prefix in ("RT", "CT"):
                 values.add(prefix)
             # Legacy generic labels give record identity, not a display category.
-            # Badge fallback keeps the identity above and all other strict checks.
+            # Badge and reader fallback keep the identity and all other strict checks.
             if (generic_identity_only or not require_nonconflicting_body) and token in ("ct_page", "rt_page"):
                 continue
             types[tier].setdefault(page, set()).add(PAGE_TYPES.get(token, Category.UNKNOWN))

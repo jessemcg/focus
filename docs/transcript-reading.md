@@ -31,8 +31,15 @@ Readable has one contract for uppercase, lowercase and mixed-case source pages:
   quoted labels, addressed names without a label, and honorific/initial sequences
   are not new turns. Unsupported or ambiguous labels remain literal text.
 - Join physical wrapping within a statement and let the window wrap the result.
-  Use the existing viewer font and margins, modest wrapped-line spacing, and one
-  blank line between structural blocks. Do not invent topic paragraphs.
+  Keep the viewer font and margins, use 1.17 line height and separate structural
+  blocks with a blank line. Bold examination headings, italicize standalone
+  directions and subdue page markers and timestamps.
+- Inside a statement, show a smaller visual gap at probable sentence endings
+  on unusually short wrapped rows or after about 400 characters. Avoid common
+  abbreviations, initials, decimal points and tiny trailing fragments. No hard
+  length cutoff forces a split. These are reading cues, not a reconstruction
+  of the reporter's paragraphs. Each break replaces one space with a newline
+  without changing offsets. Search never runs this step.
 - Preserve clear saved paragraphs, examination headings, standalone parenthetical
   directions, page identifiers and timestamp footers. Caption/field rules are
   restricted to front matter; a continuation beginning `IN THE ...` or
@@ -51,8 +58,9 @@ keeps only the current presentation. Structured tables and exhibit/numbered list
 oversized pages, or unsupported mappings retain complete Original text with a
 visible fallback status. Unsupported pages are not forced into prose.
 
-Eligibility uses `load_category_index(..., require_nonconflicting_body=True)` on
-already supported metadata. Conflicting RT/CT evidence or any explicit
+Eligibility uses `load_category_index` with `require_nonconflicting_body=True`
+and `generic_identity_only=True`. Legacy `rt_page` and `ct_page` identify the
+record type but cannot establish a body page on their own. Conflicting RT/CT evidence or any explicit
 non-body/unknown type vetoes conversion across tiers. Accepted hearing/body
 boundaries may establish RT pages, but TOC titles alone cannot. Covers, indexes,
 certificates, CT material, summaries, Agent content and saved answers do not use

@@ -184,18 +184,55 @@ def test_strict_body_eligibility_does_not_change_sidebar(tmp_path):
         {"file_page": 2, "page_type": "RT_body"},
         {"file_page": 3, "page_type": "RT_index"},
         {"file_page": 4, "page_type": "RT_cover"},
+        *({"file_page": p, "page_type": "rt_page"} for p in range(5, 9)),
     ]}))
     layout.source_map_path.write_text(json.dumps({"pages": [
         {"file_page": 2, "page_type": "RT_certificate"},
+        {"file_page": 5, "page_type": "RT_page"},
+        {"file_page": 6, "page_type": "ct_page"},
+        {"file_page": 7, "page_type": "unknown"},
     ]}))
     layout.hearing_boundaries_path.write_text(json.dumps([
-        {"start_page": 1, "end_page": 5}
+        {"start_page": 1, "end_page": 7}
     ]))
-    strict = load_category_index(layout, range(1, 7), require_nonconflicting_body=True)
+    strict = load_category_index(layout, range(1, 9), require_nonconflicting_body=True,
+                                 generic_identity_only=True)
     eligible = {page for page, item in strict.items()
                 if item.category == Category.HEARING and item.status == "classified"}
     assert eligible == {1, 5}
     assert load_category_index(layout, [2])[2].category == Category.HEARING
+
+
+def test_short_physical_line_and_continuation_styles():
+    source = ("PAGE 42\nEXAMINATION\nTHE COURT: THIS IS A LONGER LINE IN THE TRANSCRIPT\n"
+              "THAT WRAPS AT THE RIGHT EDGE OF THE PRINTED PAGE\n"
+              "AND ENDS HERE.\nTHE SECOND SENTENCE ALSO CONTINUES ON THE NEXT\n"
+              "LINE BEFORE ENDING AT THE BOTTOM OF THIS PAGE.\n"
+              "(A SHORT\nPAUSE.)\nThe next words remain unchanged.\n09-16-2026 10:23AM")
+    result = render_readable(source)
+    assert 'ENDS HERE.\nTHE SECOND' in result.text
+    assert [kind for kind, _, _ in result.blocks] == [
+        'heading', 'continuation', 'direction']
+    assert 'PAUSE.)\n\nThe next words' in result.text
+    assert [result.text[a:b] for a, b in result.styles] == ['THE COURT:']
+
+
+@pytest.mark.parametrize('token', ['MR.', 'J.', 'U.S.', 'SEC.', '361.5', 'NO.', 'CAL.', 'SUBD.'])
+def test_length_breaks_preserve_source_and_avoid_abbreviations(token):
+    source = 'MS. SAMPLE: ' + 'A LONG STATEMENT ' * 26 + token + ' SAMPLE FINISHED. ' + 'More text ' * 12 + 'ends.'
+    result = render_readable(source)
+    assert result.text == source.replace('FINISHED. ', 'FINISHED.\n')
+    a = source.index('FINISHED')
+    b = a + len('FINISHED. More')
+    span = result.mapping.display_span(a, b)
+    assert result.text[slice(*span)] == 'FINISHED.\nMore'
+    assert result.mapping.source_span(*span) == (a, b)
+    assert search_projection(source)[0] == source
+
+
+def test_unbroken_statement_never_forces_a_length_break():
+    source = 'THIS IS CONTINUOUS TESTIMONY ' * 50 + 'WITHOUT A BREAK.'
+    assert render_readable(source).text == source
 
 
 def test_presentation_does_not_leak_between_pages_modes_or_fallbacks():

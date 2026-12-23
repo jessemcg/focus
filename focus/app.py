@@ -14,6 +14,7 @@ from .case_overview import overview_display_markdown, overview_payload
 from .citation_extent import resolve_citation_range
 from .summary_availability import FAMILIES, discover_summary, filename_source, inspect_summary
 from .ui.case_visual import CaseVisual
+from . import margin_patterns, record_margins
 from .transcript_reading import Presentation, render_readable, search_layout, search_projection
 from .record_categories import (
     Classification,
@@ -59,7 +60,7 @@ from .answer_metadata import parse_answer_metadata
 from .answer_table_view import install_tables, text_iter_at_point
 from .answer_badges import AnswerBadges, display_offset, logical_offset
 from .answer_sources import (Inventory, Guarded, pair_view, _read_page, _snapshot,
-                             _unchanged, split_guards, stale_split)
+                             _unchanged, _stamp, split_guards, stale_split)
 from .phrase_search import Page as SearchPage, Query, View as SearchView, compile_query
 from .answer_pdf_preview import StagedAnswerPDF, stage_answer_pdf
 from .pi_runtime import PROJECT_PI_SETTINGS_PATH, PiRuntimeError, available_pi_models
@@ -232,6 +233,12 @@ class Focus(Adw.Application):
 
         self._ai_settings = load_ai_settings()
         self._reading_pages: frozenset[int] = frozenset()
+        self._margin_peers: dict[Category, list[int]] = {}
+        self._margin_reserved: dict[int, set[int]] = {}
+        self._peer_cancel: threading.Event | None = None
+        self._margin_cancel: threading.Event | None = None
+        self._reviewed_margins: dict[int, record_margins.ReviewedMargins] = {}
+        self._pending_margin_view = None
         self._reading_mode = self._ai_settings.transcript_view == "readable"
         self._reading_presentation: Presentation | None = None
         self._reading_page: int | None = None
@@ -462,6 +469,7 @@ class Focus(Adw.Application):
 
     def _scan_pages(self) -> None:
         # A reload may replace the mapping without changing physical page numbers.
+        self._reset_record_margins()
         self._answer_badges.reset()
         self._refresh_case_overview()
         self._clear_citation_extent()
@@ -513,7 +521,8 @@ class Focus(Adw.Application):
         self._category_base_index = load_category_index(self._record_layout, self.pages)
         self._category_index = dict(self._category_base_index)
         strict_index = load_category_index(
-            self._record_layout, self.pages, require_nonconflicting_body=True
+            self._record_layout, self.pages, require_nonconflicting_body=True,
+            generic_identity_only=True
         )
         self._reading_pages = frozenset(
             page for page, item in strict_index.items()
@@ -521,6 +530,7 @@ class Focus(Adw.Application):
             and item.provenance in {"transcript", "source_map", "boundary"}
         )
         self._sync_agent_answer_buffer()
+        self._start_record_margins()
 
     def _current_toc_path(self) -> Path:
         return self.toc_path
@@ -1978,8 +1988,138 @@ class Focus(Adw.Application):
         if self._title_widget:
             self._title_widget.set_title(title_text)
 
+    def _cancel_margin_view(self) -> None:
+        if self._peer_cancel:
+            self._peer_cancel.set()
+            self._peer_cancel = None
+        self._pending_margin_view = None
+
+    def _reset_record_margins(self) -> None:
+        self._cancel_margin_view()
+        self._margin_peers = {}
+        self._margin_reserved = {}
+        if self._margin_cancel:
+            self._margin_cancel.set()
+        self._margin_cancel = None
+        self._reviewed_margins = {}
+
+    def _start_record_margins(self) -> None:
+        # Classification includes document boundaries. Index only page numbers,
+        # not text, and don't exclude pages with incomplete classification.
+        for page in self.pages:
+            item = self._category_base_index.get(page)
+            if item:
+                self._margin_peers.setdefault(item.category, []).append(page)
+        root = self._record_layout.root
+        if self.text_dir != root / 'text_pages':
+            return
+        try:
+            self._margin_stamp = _stamp(self._record_layout.page_furniture_path)
+        except OSError:
+            return
+        if self._margin_stamp is None:
+            return
+        pages = tuple(self.pages)
+        cancel = self._margin_cancel = threading.Event()
+        reserved: dict[int, set[int]] = {}
+
+        def ready(result: dict[int, record_margins.ReviewedMargins]) -> bool:
+            if cancel.is_set():
+                return False
+            self._margin_cancel = None
+            self._reviewed_margins = result
+            pending, self._pending_margin_view = self._pending_margin_view, None
+            self._margin_reserved = reserved
+            if pending:
+                self._apply_record_margins(*pending)
+            return False
+
+        def worker() -> None:
+            try:
+                result = record_margins.load_reviewed(root, pages, cancel, reserved=reserved)
+            except record_margins.contract.ERRORS:
+                result = {}
+            if not cancel.is_set():
+                GLib.idle_add(ready, result)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_record_margins(self, page: int, source: str, mapping: list[int],
+                              highlights: list[tuple[int, int]] | None) -> None:
+        lines = margin_patterns.rows(source)
+        root = self._record_layout.root
+        label = self._transcript_page_index.by_file_page.get(page)
+        reserved = self._margin_reserved.get(page, ())
+        protected = [lines[i] for i in reserved if i < len(lines)]
+
+        def allowed(a: int, b: int) -> bool:
+            return not any(a < row.end and b > row.start for row in protected)
+
+        local = record_margins.simple_margins(source, root, page, label,
+                                              page in self._reading_pages, lines=lines)
+        spans = [(a, b) for a, b in local if allowed(a, b)]
+        blocks = [block for block in margin_patterns.candidates(lines) if allowed(block.start, block.end)]
+        reviewed = self._reviewed_margins.get(page)
+        if reviewed:
+            try:
+                if self._margin_stamp == _stamp(self._record_layout.page_furniture_path):
+                    spans.extend(reviewed.spans(page, source))
+            except OSError:
+                pass
+        self._tag_record_margins(spans, mapping, highlights)
+        if not blocks:
+            return
+        item = self._category_base_index.get(page)
+        group = self._margin_peers.get(item.category, []) if item else []
+        paths = margin_patterns.peer_paths(page, group, self.pages, self.page_to_path)
+        if len(paths) < 2:
+            return
+        cancel = self._peer_cancel = threading.Event()
+
+        def ready(matches: list[tuple[int, int]]) -> bool:
+            if not cancel.is_set():
+                self._peer_cancel = None
+                self._tag_record_margins(matches, mapping, highlights)
+            return False
+
+        def worker() -> None:
+            matches = margin_patterns.repeated(blocks, root, paths, cancel)
+            if not cancel.is_set():
+                GLib.idle_add(ready, matches)
+
+        def begin() -> bool:
+            if not cancel.is_set():
+                threading.Thread(target=worker, daemon=True).start()
+            return False
+
+        GLib.timeout_add(80, begin)  # Skip intermediate pages while paging quickly.
+
+    def _tag_record_margins(self, spans: list[tuple[int, int]], mapping: list[int],
+                            highlights: list[tuple[int, int]] | None) -> None:
+        if not spans:
+            return
+        presentation = self._reading_presentation
+        if presentation and presentation.diagnostic == 'readable':
+            spans = [presentation.mapping.display_span(a, b) for a, b in spans]
+        elif mapping:
+            spans = self._map_markdown_spans(spans, mapping)
+        buf = self.textview.get_buffer()
+        table = buf.get_tag_table()
+        tag = table.lookup('record-margin') or buf.create_tag(
+            'record-margin', foreground='#62676e', scale=0.92)
+        # Page links are recreated on every load. Keep them clickable without
+        # letting their newly assigned foreground override the margin color.
+        tag.set_priority(table.get_size() - 1)
+        for a, b in spans:
+            if a < b:
+                buf.apply_tag(tag, buf.get_iter_at_offset(a), buf.get_iter_at_offset(b))
+        for a, b in highlights or ():
+            if any(a < end and b > start for start, end in spans):
+                buf.remove_tag(tag, buf.get_iter_at_offset(a), buf.get_iter_at_offset(b))
+
     def _set_text(self, text: str, highlights: list[tuple[int, int]] | None = None,
-                  *, literal: bool = False) -> None:
+                  *, literal: bool = False, record: tuple[int, str] | None = None) -> None:
+        self._cancel_margin_view()
         if not self.textview:
             return
         self._cancel_record_viewport_restore()
@@ -1994,13 +2134,23 @@ class Focus(Adw.Application):
         if presentation and presentation.diagnostic == "readable":
             table = buf.get_tag_table()
             spacing = table.lookup("transcript-spacing") or buf.create_tag(
-                "transcript-spacing", pixels_inside_wrap=2)
+                "transcript-spacing", line_height=1.17)
             speaker = table.lookup("transcript-speaker") or buf.create_tag(
                 "transcript-speaker", weight=Pango.Weight.BOLD)
             buf.apply_tag(spacing, buf.get_start_iter(), buf.get_end_iter())
             for start, end in presentation.styles:
                 buf.apply_tag(speaker, buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
-        self._apply_page_marker_style(buf, rendered_text)
+            treatments = {
+                "heading": {"weight": Pango.Weight.BOLD},
+                "direction": {"style": Pango.Style.ITALIC},
+                "continuation": {"pixels_above_lines": round(self._font_size_pt * 0.85)},
+            }
+            for kind, start, end in presentation.blocks:
+                name = f"transcript-{kind}"
+                tag = table.lookup(name) or buf.create_tag(name, **treatments[kind])
+                buf.apply_tag(tag, buf.get_iter_at_offset(start), buf.get_iter_at_offset(end))
+        if record is None:
+            self._apply_page_marker_style(buf, rendered_text)
         self._apply_page_links(buf, rendered_text)
         if highlights:
             if not literal:
@@ -2019,6 +2169,12 @@ class Focus(Adw.Application):
                         start_iter = buf.get_iter_at_offset(line_start)
                         end_iter = buf.get_iter_at_offset(line_end)
                         buf.apply_tag(tag, start_iter, end_iter)
+        if record is not None:
+            view = (*record, orig_to_clean, highlights)
+            if self._margin_cancel:
+                self._pending_margin_view = view
+            else:
+                self._apply_record_margins(*view)
         if not literal:
             self._apply_rounded_grid_table_no_wrap(buf, rendered_text)
         if self.scroller:
@@ -3386,7 +3542,7 @@ class Focus(Adw.Application):
             self._update_grep_hit_navigation()
             display, highlights = self._render_page_display(destination.file_page, content, [(a,b)])
             literal = destination.file_page in self._reading_pages
-            self._set_text(display, highlights, literal=literal)
+            self._set_text(display, highlights, literal=literal, record=(destination.file_page, content))
             if highlights:
                 a,b = highlights[0]
                 if not literal:
@@ -4845,6 +5001,10 @@ class Focus(Adw.Application):
             save_font_preferences(base, ai, table, record_font_family_name=record_font_family)
         self._apply_text_color(self._current_text_color)
         self._apply_table_font_size_to_current_buffer()
+        if self.textview:
+            continuation = self.textview.get_buffer().get_tag_table().lookup("transcript-continuation")
+            if continuation:
+                continuation.set_property("pixels-above-lines", round(base * 0.85))
 
     def get_font_preferences(self) -> tuple[int, int, int]:
         return self._font_size_pt, self._ai_font_size_pt, self._table_font_size_pt
@@ -5233,7 +5393,8 @@ class Focus(Adw.Application):
             self._transient_toast('Record changed. Run Find again.')
         highlights = self._record_highlights.get(page)
         display_text, highlight_spans = self._render_page_display(page, content, highlights)
-        self._set_text(display_text, highlight_spans, literal=page in self._reading_pages)
+        self._set_text(display_text, highlight_spans, literal=page in self._reading_pages,
+                       record=(page, content))
         self._load_image_preview_for_page(page)
         if self._show_image:
             if not self._load_image_for_page(page):
@@ -6364,6 +6525,7 @@ class Focus(Adw.Application):
     def _on_main_window_close_request(self, _window: Adw.ApplicationWindow) -> bool:
         if close_settings_before_parent(self):
             return True
+        self._reset_record_margins()
         if hasattr(self, '_answer_badges'):
             self._answer_badges.reset()
         if getattr(self, '_case_visual', None):

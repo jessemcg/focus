@@ -100,6 +100,8 @@ class Presentation:
     styles: tuple[tuple[int, int], ...] = ()
     removed: tuple[tuple[int, int], ...] = ()
     diagnostic: str = "readable"
+    # Additional GTK treatments, in display character offsets.
+    blocks: tuple[tuple[str, int, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -458,6 +460,34 @@ def _reading_line_spans(source: str, mapping: ProjectionMap | None,
     return rows, turns
 
 
+_SENTENCE_GAP = re.compile(r'''[.!?][”’"']*(?P<gap> +)(?=[“"']?[A-Z])''')
+_NOT_FINAL = re.compile(
+    r"(?:\b(?:[a-z]|mr|mrs|ms|dr|hon|prof|sr|jr|st|vs|no|nos|sec|subd|art|ch|pp|vol|"
+    r"cal|app|supp|dist|ct|dept|inc|corp|ex|fig|etc|approx|jan|feb|mar|apr|jun|jul|aug|"
+    r"sep|sept|oct|nov|dec)|\d|\.)\.$", re.I)
+
+
+def _reading_breaks(text: str, short_ends: set[int]) -> list[int]:
+    """Replace only existing spaces; a visual break never shifts a source span."""
+    breaks = []
+    start = scanned = depth = 0
+    for match in _SENTENCE_GAP.finditer(text):
+        gap = match.start('gap')
+        depth = max(0, depth + text.count('(', scanned, gap) - text.count(')', scanned, gap))
+        scanned = gap
+        if depth or (gap not in short_ends and gap - start < 400):
+            continue
+        if _NOT_FINAL.search(text, max(0, gap - 24), gap):
+            continue
+        # Don't strand a tiny tail just to meet the length target.
+        if len(text) - gap < (32 if gap in short_ends else 80):
+            continue
+        # With double spacing, keep the extra space on the preceding line.
+        breaks.append(match.end() - 1)
+        start = match.end()
+    return breaks
+
+
 def render_readable(source: str) -> Presentation:
     if not within_limit(source):
         # Oversized fallback must not allocate a per-character map.
@@ -491,6 +521,7 @@ def render_readable(source: str) -> Presentation:
     blank = False
     parenthetical = 0
     previous_structural = False
+    structural_starts = set()
     in_body = False
     for start, end in rows:
         text = source[start:end]
@@ -501,24 +532,29 @@ def render_readable(source: str) -> Presentation:
         field = not in_body and not speaker and bool(_FIELD.match(text))
         # Captions/fields are front matter, never inferred topic paragraphs in
         # speech. Saved physical rows may also contain standalone exam headings.
-        heading = _HEADING.fullmatch(text) and (not in_body or _EXAMINATION.fullmatch(text))
+        heading = _EXAMINATION.fullmatch(text) or (not in_body and _HEADING.fullmatch(text))
         structural = start in physical_starts and bool(
             heading or _PAGE.fullmatch(text)
             or _DATE.fullmatch(text) or _TIMESTAMP.fullmatch(text) or field)
         boundary = bool(speaker or text.startswith("(") or structural)
-        if not structural:
+        if structural:
+            structural_starts.add(start)
+        else:
             in_body = True
         if not paragraphs or (not parenthetical and (boundary or previous_structural
                                 or (blank and not layout.double_spaced))):
             paragraphs.append([])
         paragraphs[-1].append((start, end))
         parenthetical = max(0, parenthetical + text.count("(") - text.count(")"))
-        previous_structural = structural
+        closed_direction = (not parenthetical and text.endswith(')')
+                            and source[paragraphs[-1][0][0]] == '(')
+        previous_structural = structural or closed_direction
         blank = False
     output = []
     starts: list[int] = []
     ends: list[int] = []
     styles = []
+    blocks = []
     size = 0
     previous_end = 0
     for rows in paragraphs:
@@ -533,6 +569,10 @@ def render_readable(source: str) -> Presentation:
         # Structural formatting only: every retained character stays verbatim.
         joined = ""
         source_ranges = []
+        # Require a recurring wrap width within this turn, not a lone long row.
+        widths = sorted(end - start for start, end in rows if 32 <= end - start <= 120)
+        wrap_width = widths[len(widths) * 3 // 4] if len(widths) >= 4 else 0
+        short_ends = set()
         for start, end in rows:
             if joined:
                 separator = "" if joined.endswith("-") else " "
@@ -540,11 +580,25 @@ def render_readable(source: str) -> Presentation:
                 source_start = offsets[start] if offsets is not None else start
                 source_ranges.extend([(previous_end, source_start)] * len(separator))
             joined += source[start:end]
+            if end - start <= wrap_width * 0.8:
+                short_ends.add(len(joined))
             source_ranges.extend((offsets[i], offsets[i] + 1) if offsets is not None else (i, i + 1)
                                  for i in range(start, end))
             previous_end = offsets[end - 1] + 1 if offsets is not None else end
         starts.extend(a for a, _ in source_ranges)
         ends.extend(b for _, b in source_ranges)
+        if _EXAMINATION.fullmatch(joined) and not label:
+            blocks.append(('heading', para_start, para_start + len(joined)))
+        elif joined.startswith('(') and joined.endswith(')'):
+            blocks.append(('direction', para_start, para_start + len(joined)))
+        elif rows[0][0] not in structural_starts and (short_ends or len(joined) >= 400):
+            breaks = _reading_breaks(joined, short_ends)
+            if breaks:
+                chars = list(joined)
+                for gap, end in zip(breaks, breaks[1:] + [len(joined)]):
+                    chars[gap] = '\n'
+                    blocks.append(('continuation', para_start + gap + 1, para_start + end))
+                joined = ''.join(chars)
         output.append(joined)
         size += len(joined)
         if label:
@@ -555,4 +609,4 @@ def render_readable(source: str) -> Presentation:
             or any(a > b for a, b in zip(starts, starts[1:]))
             or any(a > b for a, b in zip(ends, ends[1:]))):
         return original_presentation(original, "original:mapping")
-    return Presentation(text, mapping, tuple(styles), removed)
+    return Presentation(text, mapping, tuple(styles), removed, blocks=tuple(blocks))
