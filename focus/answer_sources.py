@@ -18,7 +18,7 @@ from . import page_furniture_contract as furniture
 from .profile_artifacts import source_map_profile_metadata
 from .profile_contract import _json
 from .quote_navigation import _read_inside, _relative, normalize_source_display
-from .record_categories import Category, HearingPage, classify_pages, hearing_pages, positive_page
+from .record_categories import Category, HearingPage, classify_pages, hearing_pages, normalize, positive_page
 
 
 PAGE_LIMIT = 16 * 1024 * 1024
@@ -133,7 +133,7 @@ def _label(row, *keys) -> str:
     return ''
 
 
-def _sources(pages, transcript, mapping, boundaries, paths):
+def _sources(pages, transcript, mapping, boundaries, paths, *, badge_fallback=False):
     # Physical membership is evidence, never the logical motion packet or its lead.
     docs = {}
     for doc in mapping.get('documents', []):
@@ -171,7 +171,8 @@ def _sources(pages, transcript, mapping, boundaries, paths):
         members[page] = doc
         evidence.append({'file_page': page, 'page_type': 'RT_body' if kind == Category.HEARING
                          else 'CT_' + kind.value})
-    strict = classify_pages(pages, transcript, mapping | {'pages': mapping['pages'] + evidence}, boundaries)
+    strict = classify_pages(pages, transcript, mapping | {'pages': mapping['pages'] + evidence}, boundaries,
+                            generic_identity_only=badge_fallback)
     hearings = hearing_pages((p for p in pages if strict[p].category == Category.HEARING),
                              transcript, mapping, boundaries[Category.HEARING])
     fallback = defaultdict(list)
@@ -197,7 +198,8 @@ def _sources(pages, transcript, mapping, boundaries, paths):
         doc = members.get(page, {})
         candidates = fallback[page]
         boundary = candidates[0] if len(candidates) == 1 else {}
-        if ((doc and boundary and _range(doc) != _range(boundary))
+        if ((badge_fallback and (len(candidates) > 1 or not (doc or boundary)))
+                or (doc and boundary and _range(doc) != _range(boundary))
                 or (strict[page].provenance == 'boundary' and not boundary)):
             sources[page] = Source()
             continue
@@ -222,6 +224,14 @@ def _sources(pages, transcript, mapping, boundaries, paths):
 
 class Sources(dict):
     decisions = None
+    badge_overrides = None
+
+
+def _badge_source(sources, page):
+    overrides = getattr(sources, 'badge_overrides', None)
+    if overrides and page in overrides:
+        return overrides[page]
+    return sources.get(page, Source())
 
 
 class Guarded(dict):
@@ -258,7 +268,7 @@ def stale_split(guards, page):
         return True
 
 
-def _metadata(inventory: Inventory, cancel=None):
+def _metadata(inventory: Inventory, cancel=None, *, badges=False):
     layout = inventory.layout
     root = layout.root
     hashes = []
@@ -333,6 +343,16 @@ def _metadata(inventory: Inventory, cancel=None):
             for n, doc in generic.items():
                 sources[n] = (resolved[n] if resolved[n].category.value == doc['kind'] else
                               Source(Category(doc['kind']), doc['identity']))
+    # Recover ownership only for badges. Find, gutter handling and page joins
+    # must continue to use the original strict sources and furniture decisions.
+    if badges:
+        legacy = {page for table in (mapping['pages'], transcript.get('entries', [])) for row in table
+                  if normalize(row.get('page_type')) in ('ct_page', 'rt_page')
+                  and (page := positive_page(row.get('file_page'))) in sources
+                  and sources[page].category == Category.UNKNOWN}
+        if legacy:
+            recovered = _sources(sorted(relative), transcript, mapping, boundaries, relative, badge_fallback=True)
+            sources.badge_overrides = {n: recovered[n] for n in legacy if recovered[n].category != Category.UNKNOWN}
     return tuple(hashes + list(watched.items())), sources
 
 
@@ -371,10 +391,10 @@ def _inventory_stamps(inventory: Inventory, cancel: Event):
     return stamps
 
 
-def _snapshot(inventory: Inventory, cancel: Event):
+def _snapshot(inventory: Inventory, cancel: Event, *, badges=False):
     stamps = _inventory_stamps(inventory, cancel)
     try:
-        hashes, sources = _metadata(inventory, cancel)
+        hashes, sources = _metadata(inventory, cancel, badges=badges)
     except InterruptedError:
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
@@ -470,14 +490,14 @@ def _hits(view, query, sources):
     for span, tail in view.occurrences(query):
         continuation = (Hit(sources[right.number], right.number, tail, right.digest)
                         if tail else None)
-        yield Hit(sources.get(left.number, Source()), left.number, span, left.digest, continuation)
+        yield Hit(_badge_source(sources, left.number), left.number, span, left.digest, continuation)
 
 
 def resolve(inventory: Inventory, phrases: Iterable[str], cancel: Event) -> Scan:
     keys = link_queries(phrases, split_link_phrase)
     hits = defaultdict(lambda: defaultdict(_Group))
     unknown = set()
-    fingerprint, sources = _snapshot(inventory, cancel)
+    fingerprint, sources = _snapshot(inventory, cancel, badges=True)
     stamps, hashes = fingerprint
     partial = hashes is None or set(stamps) != {p.name for _, p in inventory.pages}
     previous = None
@@ -516,8 +536,8 @@ def resolve(inventory: Inventory, phrases: Iterable[str], cancel: Event) -> Scan
 
 def revalidate(inventory: Inventory, scan: Scan, phrase: str, hit: Hit,
                cancel: Event) -> dict[int, tuple[str, tuple[int, int]]]:
-    fingerprint, sources = _snapshot(inventory, cancel)
-    if fingerprint != scan.fingerprint or sources.get(hit.page) != hit.source:
+    fingerprint, sources = _snapshot(inventory, cancel, badges=True)
+    if fingerprint != scan.fingerprint:
         raise ValueError('Stale source')
     paths = dict(inventory.pages)
     pages = []
@@ -527,12 +547,12 @@ def revalidate(inventory: Inventory, scan: Scan, phrase: str, hit: Hit,
     for part in (hit, hit.continuation):
         if part is None:
             continue
-        if sources.get(part.page) != part.source:
+        if _badge_source(sources, part.page) != part.source:
             raise ValueError('Stale source')
         raw, digest = _read_page(inventory, part.page, paths[part.page])
         if digest != part.digest:
             raise ValueError('Stale passage')
-        pages.append(Page(part.page, raw, inventory.hearing(part.page, part.source), digest))
+        pages.append(Page(part.page, raw, inventory.hearing(part.page, sources[part.page]), digest))
         text, mapping = normalize_source_display(raw)
         display[part.page] = text, (mapping[part.span[0]], mapping[part.span[1]])
     query = link_queries([phrase], split_link_phrase)[phrase]

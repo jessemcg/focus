@@ -234,7 +234,8 @@ def load_category_index(layout: RecordLayout, file_pages: Iterable[int],
 
 def classify_pages(file_pages: Iterable[int], transcript: object, source_map: object,
                    boundaries: dict[Category, object], toc: Iterable[TocCategory] = (), *,
-                   require_nonconflicting_body: bool = True) -> dict[int, Classification]:
+                   require_nonconflicting_body: bool = True,
+                   generic_identity_only: bool = False) -> dict[int, Classification]:
     pages = sorted({page for value in file_pages if (page := positive_page(value)) is not None})
     known = set(pages)
     types: list[dict[int, set[Category]]] = [{}, {}]
@@ -270,8 +271,8 @@ def classify_pages(file_pages: Iterable[int], transcript: object, source_map: ob
             if prefix in ("RT", "CT"):
                 values.add(prefix)
             # Legacy generic labels give record identity, not a display category.
-            # Keep strict body checks unchanged for reading and answer sources.
-            if not require_nonconflicting_body and token in ("ct_page", "rt_page"):
+            # Badge fallback keeps the identity above and all other strict checks.
+            if (generic_identity_only or not require_nonconflicting_body) and token in ("ct_page", "rt_page"):
                 continue
             types[tier].setdefault(page, set()).add(PAGE_TYPES.get(token, Category.UNKNOWN))
     ranges: dict[int, set[Category]] = {}

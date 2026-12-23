@@ -40,6 +40,63 @@ def record(root):
     return Inventory(layout, tuple(pages))
 
 
+def test_legacy_badges_preserve_find_and_navigation(tmp_path):
+    inv = record(tmp_path)
+    layout = inv.layout
+    mapping = json.loads(layout.source_map_path.read_text())
+    for row in mapping['pages']:
+        row['page_type'] = 'RT_page' if row['file_page'] == 5 else ' ct_page '
+    layout.source_map_path.write_text(json.dumps(mapping))
+    layout.transcript_page_numbers_path.write_text(json.dumps({'entries': mapping['pages']}))
+    layout.minutes_boundaries_path.write_text(json.dumps([dict(start_page='0004', end_page='0004')]))
+    # Generic ownership must not authorize a new join, even within one report.
+    inv.pages[0][1].write_text(PHRASE + ' left side')
+    inv.pages[1][1].write_text('right side ' + PHRASE)
+    split = 'left side right side'
+    scan = resolve(inv, [PHRASE, split, 'traffic rules'], Event())
+    assert not scan.results[split].badges and not scan.results[split].unclassified
+    result = scan.results[PHRASE]
+    assert not result.unclassified
+    assert {b.hit.source.category for b in result.badges} == {'report', 'minute_order', 'motion', 'form', 'hearing'}
+    minute = next(b for b in result.badges if b.hit.source.category == 'minute_order')
+    assert minute.count == 1 and minute.hit.page == 4
+    assert revalidate(inv, scan, PHRASE, minute.hit, Event())[4][1] == minute.hit.span
+    hearing, = scan.results['traffic rules'].badges
+    assert hearing.hit.source.category == 'hearing'
+    assert 5 in revalidate(inv, scan, 'traffic rules', hearing.hit, Event())
+
+
+@pytest.mark.parametrize('case', ['boundary', 'missing', 'opposite', 'cover', 'conflict',
+                                  'range', 'overlap', 'invalid_id', 'modern'])
+def test_minute_badge_ownership(tmp_path, case):
+    inv = record(tmp_path)
+    layout = inv.layout
+    phrase = 'unique minute passage'
+    inv.pages[3][1].write_text(phrase)
+    mapping = json.loads(layout.source_map_path.read_text())
+    row = mapping['pages'][3]
+    if case != 'modern':
+        row['page_type'] = 'ct_page'
+    if case in ('boundary', 'missing'):
+        row.pop('document_ids')
+    if case == 'invalid_id':
+        row['document_ids'] = ['missing']
+    layout.source_map_path.write_text(json.dumps(mapping))
+    token = {'opposite': 'rt_page', 'cover': 'CT_cover', 'conflict': 'CT_report',
+             'modern': 'CT_minute_order'}.get(case, 'ct_page')
+    layout.transcript_page_numbers_path.write_text(json.dumps({
+        'entries': [dict(file_page='0004', page_type=token)]}))
+    if case != 'missing':
+        bounds = [dict(start_page=4, end_page=5 if case == 'range' else 4)]
+        layout.minutes_boundaries_path.write_text(json.dumps(bounds * (2 if case == 'overlap' else 1)))
+    result = resolve(inv, [phrase], Event()).results[phrase]
+    if case in ('boundary', 'modern'):
+        badge, = result.badges
+        assert badge.hit.source.category == 'minute_order' and not result.unclassified
+    else:
+        assert result.unclassified and not result.badges
+
+
 def test_physical_sources(tmp_path):
     inv = record(tmp_path)
     scan = resolve(inv, [PHRASE, 'traffic rules', 'every week', 'do go', 'words', 'week', 'every weeks'], Event())
