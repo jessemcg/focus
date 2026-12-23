@@ -269,6 +269,10 @@ def classify_pages(file_pages: Iterable[int], transcript: object, source_map: ob
             prefix = token.split("_", 1)[0].upper()
             if prefix in ("RT", "CT"):
                 values.add(prefix)
+            # Legacy generic labels give record identity, not a display category.
+            # Keep strict body checks unchanged for reading and answer sources.
+            if not require_nonconflicting_body and token in ("ct_page", "rt_page"):
+                continue
             types[tier].setdefault(page, set()).add(PAGE_TYPES.get(token, Category.UNKNOWN))
     ranges: dict[int, set[Category]] = {}
     for category, rows in boundaries.items():

@@ -86,6 +86,26 @@ def test_standardized_motion_is_not_reclassified_by_old_forms_heading(bundle, so
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
 
 
+def test_generic_page_types_allow_display_fallback_but_keep_identity(bundle):
+    rows = [{"file_page": n, "page_type": token} for n, token in enumerate(
+        ["ct_page", " CT_PAGE ", "rt_page", "RT_page", "ct_page", "ct_page", "ct_page"], 1)]
+    put(bundle.transcript_page_numbers_path, {"entries": rows})
+    put(bundle.source_map_path, {"pages": rows[:5] + [{"file_page": 6, "page_type": "CT_form"}]})
+    put(bundle.motion_boundaries_path, [{"start_page": 1, "end_page": 2}])
+    put(bundle.hearing_boundaries_path, [{"start_page": 3, "end_page": 3}])
+    put(bundle.report_boundaries_path, [{"start_page": 4, "end_page": 4}])
+    toc = [TocCategory("Forms", None, [TocBookmark("Notice", 5)])]
+    index = load_category_index(bundle, range(1, 8), toc)
+    assert index[1] == index[2] == Classification(C.MOTION, "boundary", "classified", "CT")
+    assert index[3] == Classification(C.HEARING, "boundary", "classified", "RT")
+    assert index[4].status == "conflict"
+    assert index[5].provenance == "toc" and index[5].category == C.FORM
+    assert index[6].provenance == "source_map" and index[6].category == C.FORM
+    assert index[7].caption == "Other · CT"
+    strict = load_category_index(bundle, [3], require_nonconflicting_body=True)
+    assert strict[3].category == C.UNKNOWN
+
+
 def test_precedence_explicit_neutral_and_no_form_extension(bundle):
     put(bundle.transcript_page_numbers_path, {"entries": [
         {"file_page": 1, "page_type": "CT_form"},
